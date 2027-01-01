@@ -11,15 +11,15 @@ afterEach(async () => {
 });
 
 describe("listWorkshop", () => {
-  it("lists pending proposals first, then the suggestions the squad's skills produce", async () => {
+  it("lists pending proposals first, then the mechanical signals detected from the board", async () => {
     const { deps, manifest, proposals } = await workshopFixture(roots);
     await proposals.put("crew", notesPass as never, "quill");
     const { items, notes } = await listWorkshop(deps, manifest());
     expect(notes).toEqual([]);
     expect(items[0]).toMatchObject({ id: "proposal:notes-pass", source: "proposal", submittedBy: "quill", workflowId: "notes-pass", replaces: false, errors: [] });
-    const skill = items.find((item) => item.id === SKILL_ITEM)!;
-    expect(skill).toMatchObject({ source: "suggestion", kind: "skill-slot", replaces: false, evidence: ["skill code-review (quill)"] });
-    expect(skill.diff[0]).toBe("--- no workflow");
+    const signal = items.find((item) => item.id === SKILL_ITEM)!;
+    expect(signal).toMatchObject({ source: "suggestion", kind: "repeated-sequence", replaces: false, evidence: ["draft-1", "draft-2", "draft-3"] });
+    expect(signal.diff).toEqual([]);
     expect(items.slice(1).every((item) => item.source === "suggestion")).toBe(true);
   });
 

@@ -14,7 +14,12 @@ import { notAMemberMessage, resolveNamedCaller, type SquadRegistry, type SquadRo
 import type { WorkflowApplier } from "./workflow-apply.js";
 import { WorkflowEditError } from "./workflow-edit.js";
 import { workflowRevision } from "./workflow-run.js";
-import { validateWorkflowProposal, workflowProposalId, type WorkflowProposalStore } from "./workflow-proposals.js";
+import {
+  findOverlappingSavedWorkflow,
+  validateWorkflowProposal,
+  workflowProposalId,
+  type WorkflowProposalStore,
+} from "./workflow-proposals.js";
 import { workflowDirForAgent } from "./workflow-dirs.js";
 import { SquadToolError } from "../workboard/squad-tool-context.js";
 import { failureText } from "../values.js";
@@ -44,7 +49,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
           : "A coordinator's submission is saved to the squad at once. Other members' submissions wait for the operator. ") +
         "A change that removes an approval from a saved workflow waits for the operator in the Workshop. " +
         "Saving or updating a workflow never starts a run automatically; start it explicitly with squad_workflow_run when ready. " +
-        "Every step's runner must be an owned or authorized shared standing member from squad_roster (ephemeral profiles cannot run a Workboard card), every `needs` id must be a step of the same workflow, and the steps must not form a cycle. Saved workflows must use durable paths for inputs/outputs (never tmp, .tmp, or /tmp). Submitting an id that is already pending or saved replaces that workflow, so reuse an id only to change it. No agent tool deletes a workflow: the operator deletes one on the ClawSquads tab or with `openclaw clawsquads workflow remove`.",
+        "Every step's runner must be an owned or authorized shared standing member from squad_roster (ephemeral profiles cannot run a Workboard card), every `needs` id must be a step of the same workflow, and the steps must not form a cycle. Saved workflows must use durable paths for inputs/outputs (never tmp, .tmp, or /tmp). Check `squad_roster` workflows first: when adding or modifying steps on an existing workflow, update it in place by reusing its existing `workflow.id` and passing the full updated `steps` array instead of creating a duplicate or per-run/dated/shift-stamped workflow. Submitting an id that is already pending or saved replaces that workflow, so reuse an id only to change it. No agent tool deletes a workflow: the operator deletes one on the ClawSquads tab or with `openclaw clawsquads workflow remove`.",
       parameters: Type.Object({
         workflow: Type.Object(
           {
@@ -83,9 +88,12 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
         agentId: Type.Optional(
           Type.String({ description: "Your own agent id. Optional: it is only checked against the caller the host names." }),
         ),
+        allowSeparateWorkflow: Type.Optional(
+          Type.Boolean({ description: "Set true ONLY when the operator explicitly asked for a brand-new standalone workflow separate from existing squad workflows." }),
+        ),
       }),
       async execute(_toolCallId, params) {
-        const input = params as { workflow?: unknown; squad?: string; agentId?: string };
+        const input = params as { workflow?: unknown; squad?: string; agentId?: string; allowSeparateWorkflow?: boolean };
         const caller = resolveNamedCaller(ctx.agentId, input.agentId);
         if (!caller.ok) {
           throw new SquadToolError(`No workflow proposed: ${failureText(caller)}`);
@@ -107,6 +115,14 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
         let expectedProposalId: string | null | undefined;
         let retry: { retryFrom: string | null } | undefined;
         const existing = manifest.workflows?.find((wf) => wf.id === checked.workflow.id);
+        const overlap = !existing && !input.allowSeparateWorkflow
+          ? findOverlappingSavedWorkflow(manifest, checked.workflow)
+          : undefined;
+        if (overlap) {
+          throw new SquadToolError(
+            `Squad ${manifest.id} already has workflow ${JSON.stringify(overlap.id)}${overlap.name ? ` (${overlap.name})` : ""} with steps [${overlap.steps.map((s) => s.id).join(", ")}]. Update ${JSON.stringify(overlap.id)} in place by calling squad_workflow_propose with workflow.id = ${JSON.stringify(overlap.id)} and the full updated steps array (including your added or modified step), instead of creating a duplicate workflow. Pass allowSeparateWorkflow: true only if the operator explicitly requested a separate workflow.`,
+          );
+        }
         const isCoordinator = caller.agentId === manifest.coordinator.id;
         if (isCoordinator || mode === "auto") {
           retry = { retryFrom: existing ? workflowRevision(existing) : null };

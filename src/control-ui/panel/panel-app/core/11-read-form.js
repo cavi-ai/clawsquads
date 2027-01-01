@@ -480,6 +480,7 @@ export function jobOutcome(job, at, keepSnapshot, expectedNonce) {
 export var JOB_LABELS = {
   "workflow-propose": "Workflow proposal",
   "workflow-refine": "Workflow refinement",
+  "workflow-repair-paths": "AI workflow path repair",
   "scan-propose": "Skill proposal",
   "workflow-start": "Workflow start",
   "workflow-approve": "Workflow approval",
@@ -489,6 +490,7 @@ export var JOB_LABELS = {
   "workshop-teach": "Skill update",
   "workshop-item-apply": "Applying workflow",
   "workshop-item-discard": "Discarding item",
+  "workshop-item-draft": "Drafting workflow revision",
   "review-run": "Branch review",
   "squad-up": "Starting squad",
   "squad-proposal-approve": "Creating squad",

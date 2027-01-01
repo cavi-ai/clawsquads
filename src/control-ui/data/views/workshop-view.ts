@@ -5,7 +5,7 @@ import { manifestReadDigest } from "../../../manifest/squad-manifest-file-sync.j
 import type { SquadManifest } from "../../../manifest/squad-manifest.js";
 import type { SquadSuggestion } from "../../../workshop/squad-suggest.js";
 import type { WorkshopList } from "../../../workshop/workshop.js";
-import type { WorkshopItem } from "../../../workshop/workshop-items.js";
+import type { WorkshopItem, WorkshopProposalItem } from "../../../workshop/workshop-items.js";
 import { esc } from "../../panel/panel-html.js";
 import { createSwrCache } from "../stores/swr-cache.js";
 
@@ -18,7 +18,7 @@ const KIND_LABELS: Record<WorkshopItem["kind"], string> = {
   "sent-back-step": "Sent back",
   "repeated-sequence": "Repeated work",
   "project-check": "Project check",
-  "skill-slot": "Skill",
+  "workflow-tmp-path": "Temporary paths",
 };
 
 const SQUAD_KIND_LABELS: Record<SquadSuggestion["kind"], string> = {
@@ -34,7 +34,7 @@ const MODE_LINES: Record<WorkshopMode, string> = {
 };
 
 const EMPTY =
-  '<p class="dim ws-empty">Nothing to review. A suggestion appears when the squad gains a skill, a project test command, ' +
+  '<p class="dim ws-empty">Nothing to review. A signal appears for temporary workflow paths, a project test command, ' +
   "repeated work or a step sent back twice; a member's workflow proposal shows here too.</p>";
 
 const list = (lines: readonly string[], classes: string): string =>
@@ -45,7 +45,7 @@ const stamp = (iso: string): string => `${iso.slice(0, 16).replace("T", " ")} UT
 const diffLineKind = (line: string, index: number): string =>
   index < 2 ? "file" : line.startsWith("@@") ? "hunk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "same";
 
-function diffStepCardsMarkup(item: WorkshopItem): string {
+function diffStepCardsMarkup(item: WorkshopProposalItem): string {
   const steps = Array.isArray(item.workflow.steps) ? item.workflow.steps : [];
   if (!steps.length) return "";
   const addedIds = new Set<string>();
@@ -84,7 +84,7 @@ function diffStepCardsMarkup(item: WorkshopItem): string {
   return `<ol class="ws-steps" aria-label="Workflow steps">${cards}</ol>`;
 }
 
-function diffMarkup(item: WorkshopItem): string {
+function diffMarkup(item: WorkshopProposalItem): string {
   if (!item.diff.length) return '<p class="dim ws-same">The same as the workflow the squad has now.</p>';
   const label = item.replaces ? `Changes to workflow ${item.workflowId}` : `New workflow ${item.workflowId}`;
   const lines = item.diff.map((line, index) => `<span class="ws-l ws-${diffLineKind(line, index)}">${esc(line)}</span>`).join("");
@@ -97,17 +97,32 @@ function diffMarkup(item: WorkshopItem): string {
 }
 
 function itemMarkup(item: WorkshopItem): string {
+  if (item.source === "suggestion") {
+    const meta = [
+      item.targetWorkflowId ? `updates workflow ${item.targetWorkflowId}` : "new workflow brief",
+      ...(item.project ? [`project ${item.project}`] : []),
+    ];
+    return (
+      `<section class="panel ws-item" data-ws-item="${esc(item.id)}">` +
+      `<header class="ws-head"><span class="ws-kind">${esc(KIND_LABELS[item.kind])}</span><h2>${esc(item.title)}</h2></header>` +
+      `<p class="dim ws-meta">${esc(meta.join(" · "))}</p>` +
+      list(item.why, "ws-why") +
+      (item.evidence.length ? `<p class="dim ws-evidence">Rests on: ${esc(item.evidence.join(", "))}</p>` : "") +
+      `<div class="ws-actions">` +
+      `<button type="button" class="btn" data-ws-draft="${esc(item.id)}" data-ws-digest="${esc(item.digest)}">Ask coordinator to draft</button>` +
+      `<button type="button" class="btn danger" data-ws-discard="${esc(item.id)}">Discard</button>` +
+      `</div></section>`
+    );
+  }
   const steps = Array.isArray(item.workflow.steps) ? item.workflow.steps.length : 0;
   const meta = [
     `workflow ${item.workflowId}`,
     `${steps} ${steps === 1 ? "step" : "steps"}`,
     item.replaces ? "changes a workflow the squad has" : "new workflow",
-    ...(item.source === "proposal"
-      ? [`proposed by ${item.submittedBy ?? "an agent"}${item.submittedAt ? ` on ${stamp(item.submittedAt)}` : ""}`]
-      : []),
+    `proposed by ${item.submittedBy ?? "an agent"}${item.submittedAt ? ` on ${stamp(item.submittedAt)}` : ""}`,
   ];
   // A pending proposal can still need confirmation after the manifest write succeeded.
-  const canApply = !item.errors.length && (item.source === "proposal" || item.diff.length > 0);
+  const canApply = !item.errors.length;
   return (
     `<section class="panel ws-item" data-ws-item="${esc(item.id)}">` +
     `<header class="ws-head"><span class="ws-kind">${esc(KIND_LABELS[item.kind])}</span><h2>${esc(item.title)}</h2></header>` +

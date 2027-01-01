@@ -6,7 +6,7 @@ import type { ClawsquadsPluginConfig } from "../../src/config.js";
 import { openLedger } from "../../src/ledger/store.js";
 import { listManifestHistory } from "../../src/manifest/squad-history.js";
 import { cliHarness } from "../helpers/cli-harness.js";
-import { notesPass, SCOUT_ITEM, SKILL_ITEM, SKILL_WORKFLOW, workshopFixture, workshopHostRun, workshopRun } from "../helpers/workshop-fixture.js";
+import { notesPass, SCOUT_ITEM, SKILL_ITEM, workshopFixture, workshopHostRun, workshopRun } from "../helpers/workshop-fixture.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -53,43 +53,57 @@ describe("clawsquads workshop list and show", () => {
     expect(json[0]).toMatchObject({ ok: true, squad: "crew", mode: "auto", notes: [] });
     const items = json[0]!.items as Array<Record<string, unknown>>;
     expect(items[0]).toMatchObject({ id: "proposal:notes-pass", source: "proposal", kind: "proposal", workflowId: "notes-pass", steps: 2, replaces: false, submittedBy: "quill", errors: [] });
-    expect(items).toContainEqual(expect.objectContaining({ id: SKILL_ITEM, source: "suggestion", kind: "skill-slot", workflowId: SKILL_WORKFLOW, replaces: false, errors: [] }));
+    expect(items).toContainEqual(expect.objectContaining({ id: SKILL_ITEM, source: "suggestion", kind: "repeated-sequence", replaces: false, errors: [] }));
     expect(items[0]).not.toHaveProperty("diff");
 
     await cli.run("clawsquads workshop list", { squad: "crew" });
     expect(cli.logs[0]).toBe(`squad crew: ${items.length} Workshop items (mode auto)`);
     expect(cli.logs[1]).toBe("proposal:notes-pass  proposal  Notes pass (workflow notes-pass, 2 steps, new)");
-    expect(cli.logs.some((line) => line.startsWith(`${SKILL_ITEM}  skill-slot  `))).toBe(true);
+    expect(cli.logs.some((line) => line.startsWith(`${SKILL_ITEM}  repeated-sequence  `))).toBe(true);
   });
 
-  it("shows one item with its reason and its diff", async () => {
+  it("shows one mechanical signal with its reason, evidence, and draft prompt", async () => {
     const { cli, json } = await setup();
     await cli.run("clawsquads workshop show", { squad: "crew", id: SKILL_ITEM, json: true });
-    const item = json[0]!.item as { id: string; diff: string[]; workflow: { id: string }; digest: string };
+    const item = json[0]!.item as { id: string; source: string; draftInstruction: string; diff: string[] };
     expect(json[0]).toMatchObject({ ok: true, squad: "crew" });
     expect(item.id).toBe(SKILL_ITEM);
-    expect(item.workflow.id).toBe(SKILL_WORKFLOW);
-    expect(item.diff.slice(0, 2)).toEqual(["--- no workflow", `+++ workflow ${SKILL_WORKFLOW} in this item`]);
+    expect(item.source).toBe("suggestion");
+    expect(item.diff).toEqual([]);
+    expect(item.draftInstruction).toContain("Draft release notes");
 
     await cli.run("clawsquads workshop show", { squad: "crew", id: SKILL_ITEM });
-    expect(cli.logs[0]!.startsWith(`${SKILL_ITEM}  skill-slot  `)).toBe(true);
-    expect(cli.logs.some((line) => line.startsWith("why: quill has the skill code-review"))).toBe(true);
-    expect(cli.logs).toContain("rests on: skill code-review (quill)");
-    expect(cli.logs).toContain("--- no workflow");
-    expect(cli.logs).toContain(`+  "id": "${SKILL_WORKFLOW}",`);
+    expect(cli.logs[0]!.startsWith(`${SKILL_ITEM}  repeated-sequence  `)).toBe(true);
+    expect(cli.logs.some((line) => line.startsWith("why: The same 2 linked cards finished 3 times"))).toBe(true);
+    expect(cli.logs).toContain("rests on: draft-1, draft-2, draft-3");
   });
 });
 
 describe("clawsquads workshop apply and discard", () => {
-  it("apply saves the workflow to squad.json and the item leaves the list", async () => {
-    const { cli, listed, workflowIds, manifestPath } = await setup();
+  it("prints a coordinator draft for a signal and leaves the workflow unsaved", async () => {
+    const { cli, json, text } = await setup({}, async (args) => {
+      if (args[0] !== "agent") return workshopRun(args);
+      return {
+        code: 0, stderr: "",
+        stdout: JSON.stringify({ result: { payloads: [{ text: JSON.stringify(notesPass) }] } }),
+      };
+    });
+    const before = await text();
+    await cli.run("clawsquads workshop draft", { squad: "crew", id: SKILL_ITEM });
+    expect(json[0]).toMatchObject({ ok: true, signalId: SKILL_ITEM, proposal: { id: "notes-pass" } });
+    expect(await text()).toBe(before);
+  });
+
+  it("refuses applying a mechanical signal directly without writing squad.json", async () => {
+    const { cli, listed, workflowIds, text } = await setup();
+    const before = await text();
     expect(await listed()).toContain(SKILL_ITEM);
     await cli.run("clawsquads workshop apply", { squad: "crew", id: SKILL_ITEM });
-    expect(cli.logs).toContain(`applied ${SKILL_ITEM}: workflow ${SKILL_WORKFLOW} is saved to squad crew`);
-    expect(await workflowIds()).toEqual([SKILL_WORKFLOW]);
-    expect((await listManifestHistory(manifestPath)).current?.actor).toBe("cli");
-    expect(await listed()).not.toContain(SKILL_ITEM);
-    expect(process.exitCode).toBeUndefined();
+    expect(cli.logs[0]).toContain("Mechanical Workshop signals are not applied directly");
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+    expect(await workflowIds()).toEqual([]);
+    expect(await text()).toBe(before);
   });
 
   it("discard changes no manifest and keeps the item out of the list", async () => {
@@ -103,12 +117,12 @@ describe("clawsquads workshop apply and discard", () => {
   });
 
   it("applies and discards a pending proposal by its item id", async () => {
-    const { cli, json, proposals, workflowIds } = await setup();
+    const { cli, json, proposals, workflowIds, manifestPath } = await setup();
     await proposals.put("crew", notesPass as never, "quill");
     await cli.run("clawsquads workshop apply", { squad: "crew", id: "proposal:notes-pass", json: true });
     expect(json[0]).toEqual({ ok: true, squad: "crew", id: "proposal:notes-pass", workflowId: "notes-pass", applied: true });
     expect(await workflowIds()).toEqual(["notes-pass"]);
-    expect(await proposals.list("crew")).toEqual([]);
+    expect((await listManifestHistory(manifestPath)).current?.actor).toBe("cli");
     await proposals.put("crew", { ...notesPass, id: "notes-again" } as never, "quill");
     await cli.run("clawsquads workshop discard", { squad: "crew", id: "proposal:notes-again" });
     expect(cli.logs).toContain("discarded proposal:notes-again from squad crew");

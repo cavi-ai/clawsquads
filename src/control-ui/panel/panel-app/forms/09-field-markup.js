@@ -208,12 +208,17 @@ export function errorsMarkup(at, lines) {
   if (!lines || !lines.length) return "";
   var html = '<ul class="errs">';
   var hasTmp = false;
+  var lobsterCheckpoint = "";
   for (var i = 0; i < lines.length; i++) {
-    if (/workflow-tmp-(?:path|note-ref)|uses temporary path|workflow path repair needs/i.test(String(lines[i] || ""))) hasTmp = true;
+    var line = String(lines[i] || "");
+    if (/workflow-tmp-(?:path|note-ref)|uses temporary path|workflow path repair needs/i.test(line)) hasTmp = true;
+    var cpMatch = /Cannot verify Lobster checkpoint ([a-z0-9._-]+\.json)|Lobster run awaiting approval \(([a-z0-9._-]+\.json)\) does not match/i.exec(line);
+    if (cpMatch && !lobsterCheckpoint) lobsterCheckpoint = cpMatch[1] || cpMatch[2];
     html += "<li>" + esc(lines[i]) + "</li>";
   }
   html += "</ul>";
-  if (hasTmp) html += '<div class="row"><button type="button" class="btn sm" data-health-fix="fix-workflow-tmp:*"' + (state.healthFixBusy || (at === "drawer" && state.workflowSaveBusy) ? " disabled" : "") + ">" + (at === "drawer" && state.add === "workflow" ? "Fix workflow paths" : "Fix all workflow paths") + "</button></div>";
+  if (hasTmp) html += '<div class="row"><button type="button" class="btn sm" data-health-fix="fix-workflow-tmp:*"' + (state.healthFixBusy || (at === "drawer" && state.workflowSaveBusy) ? " disabled" : "") + ">" + (at === "drawer" && state.add === "workflow" ? "Ask AI to fix workflow paths" : "Ask AI to fix all workflow paths") + "</button></div>";
+  if (lobsterCheckpoint) html += '<div class="row"><button type="button" class="btn ghost sm" data-discard-lobster-checkpoint="' + esc(lobsterCheckpoint) + '">Discard stale checkpoint</button></div>';
   return html;
 }
 

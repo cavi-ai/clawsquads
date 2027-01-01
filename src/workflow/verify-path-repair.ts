@@ -22,7 +22,7 @@ async function isEmptyScaffold(dir: string, scaffold: Scaffold): Promise<boolean
   }
 }
 
-async function folderRepairError(before: SquadManifest, after: SquadManifest): Promise<string | undefined> {
+export async function workflowPathMoveError(before: SquadManifest, after: SquadManifest): Promise<string | undefined> {
   const message = (from: string, to: string) => `Workflow path repair needs the files moved from "${from}" to "${to}", or a durable folder selected.`;
   if (before.workflowsDir && isTemporaryPath(before.workflowsDir)) {
     const from = resolveWorkflowsRoot(before);
@@ -44,7 +44,7 @@ export async function workflowPathRepairError(
   saved: SquadManifest, submitted: SquadManifest, repair: ReturnType<typeof planWorkflowPathRepair>,
 ): Promise<string | undefined> {
   if (!repair.rewrites) return "No temporary workflow paths were found.";
-  const folderError = await folderRepairError(submitted, repair.manifest) ?? await folderRepairError(saved, repair.manifest);
+  const folderError = await workflowPathMoveError(submitted, repair.manifest) ?? await workflowPathMoveError(saved, repair.manifest);
   if (folderError) return folderError;
   for (const workflow of repair.manifest.workflows ?? []) {
     for (const file of repair.staticFiles.get(workflow.id) ?? []) {

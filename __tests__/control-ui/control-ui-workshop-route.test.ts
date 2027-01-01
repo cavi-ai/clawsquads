@@ -37,7 +37,18 @@ function harness(mode?: "propose" | "auto") {
     if (args[0] === "skills") {
       return { code: 0, stdout: JSON.stringify({ skills: args[3] === "member-three" ? [{ name: "code-review", eligible: true, source: "openclaw-workspace", bundled: false }] : [] }), stderr: "" };
     }
-    if (args[0] === "workboard" && args[1] === "list") return { code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" };
+    if (args[0] === "workboard" && args[1] === "list") {
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          cards: [1, 2, 3].flatMap((n) => [
+            { id: `d-${n}`, title: "Draft summary", agentId: "member-three", status: "done", completedAt: n * 100 },
+            { id: `p-${n}`, title: "Publish summary", agentId: "member-one", status: "done", parents: [`d-${n}`], completedAt: n * 100 + 10 },
+          ]),
+        }),
+        stderr: "",
+      };
+    }
     if (args[0] === "agents") return { code: 0, stdout: "[]", stderr: "" };
     if (args[0] === "models") return { code: 0, stdout: JSON.stringify({ models: [] }), stderr: "" };
     if (args[0] === "config") return { code: 0, stdout: "{}", stderr: "" };
@@ -92,7 +103,8 @@ describe("the Workshop view's read", () => {
     expect(body.ok).toBe(true);
     expect(body.items).toBeGreaterThan(0);
     expect(body.notes).toEqual([]);
-    expect(body.html).toContain('data-ws-apply="skill-slot:plan-build-review"');
+    expect(body.html).toMatch(/data-ws-draft="repeated-sequence:[0-9a-f]{12}"/);
+    expect(body.html).not.toContain('data-ws-apply="repeated-sequence:');
     expect(body.html).toContain("Mode: propose.");
   });
 
@@ -102,7 +114,7 @@ describe("the Workshop view's read", () => {
     const { html } = JSON.parse((await read("?workshop=1")).body) as { html: string };
     const proposal = html.indexOf('data-ws-item="proposal:notes-pass"');
     expect(proposal).toBeGreaterThan(-1);
-    expect(proposal).toBeLessThan(html.indexOf('data-ws-item="skill-slot:'));
+    expect(proposal).toBeLessThan(html.indexOf('data-ws-item="repeated-sequence:'));
     expect(html).toContain("proposed by member-three on ");
     expect(html).toContain("Mode: auto.");
   });

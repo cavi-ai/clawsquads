@@ -23,7 +23,8 @@ import { openCard } from "../drawers/10b-card-drawer.js";
 import { openAgentCardModal } from "../drawers/10c-agent-card-modal.js";
 import { copyText, post, reloadPanelSession, saveFile, toast } from "./11-read-form.js";
 import { removeClick, runDispatchAction, runMove, runReconcileAction, runSyncBoardAction, save } from "./11b-resume-job.js";
-import { render } from "../drawers/12-first-drawer-control.js";
+import { confirmDanger } from "./11c-danger-confirm.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
 import { grantAskAccess, setupSystemAgent } from "../drawers/12a-welcome-view.js";
 import { openAgentChat } from "../drawers/12b-create-starter.js";
 import { go } from "./13b-on-browse-click.js";
@@ -256,7 +257,33 @@ function handlePanelHealthAndScanClick(ev) {
   return false;
 }
 
+async function discardLobsterCheckpoint(checkpointFile, slot) {
+  var squadId = SNAPSHOT.squad?.id;
+  var ok = await confirmDanger({
+    title: "Discard stale Lobster checkpoint?",
+    message: "Clears the unreadable checkpoint so the workflow can start again.",
+    confirmLabel: "Discard checkpoint",
+  });
+  if (!ok || SNAPSHOT.squad?.id !== squadId) return;
+  var reply = await post("/plugins/clawsquads/panel/action", {
+    nonce: SNAPSHOT.nonce,
+    action: "workflow-lobster-discard-checkpoint",
+    args: { checkpointFile: checkpointFile, confirm: true },
+  }, slot);
+  if (!reply || !reply.ok) { render(); return; }
+  clearErrors();
+  toast("Discarded stale Lobster checkpoint.", "ok");
+  render();
+  void poll();
+}
+
 function handlePanelWorkflowClick(ev) {
+  var discardCp = ev.target.closest("[data-discard-lobster-checkpoint]");
+  if (discardCp) {
+    var cpFile = discardCp.getAttribute("data-discard-lobster-checkpoint") || "";
+    if (cpFile) void discardLobsterCheckpoint(cpFile, discardCp.closest("#drawer") ? "drawer" : "work");
+    return true;
+  }
   var wfask = ev.target.closest("[data-workflow-ask]");
   if (wfask) { void askWorkflowPropose(); return true; }
   var wfappr = ev.target.closest("[data-workflow-approve]");

@@ -13,12 +13,17 @@ import { createWorkshopStore } from "../../src/workshop/workshop-store.js";
 
 const ok = (stdout: string): ClawCommandResult => ({ code: 0, stdout, stderr: "" });
 
-/** The host CLI as the Workshop reads it: quill has the code-review skill, the board is empty and the host has the squad's agents only. */
+const REPEATED_CARDS = [1, 2, 3].flatMap((n) => [
+  { id: `draft-${n}`, title: "Draft release notes", agentId: "quill", status: "done", completedAt: n * 100 },
+  { id: `publish-${n}`, title: "Publish release notes", agentId: "atlas", status: "done", parents: [`draft-${n}`], completedAt: n * 100 + 10 },
+]);
+
+/** The host CLI as the Workshop reads it: quill has code-review, the board holds one repeated 3x chain, and the host has the squad's agents only. */
 export const workshopRun: ClawCommandRunner = async (args) => {
   if (args[0] === "skills") {
     return ok(JSON.stringify({ skills: args[3] === "quill" ? [{ name: "code-review", eligible: true, bundled: false, source: "openclaw-workspace" }] : [] }));
   }
-  if (args[0] === "workboard") return ok(JSON.stringify({ cards: [] }));
+  if (args[0] === "workboard") return ok(JSON.stringify({ cards: REPEATED_CARDS }));
   if (args[0] === "agents") return ok(JSON.stringify([{ id: "atlas" }, { id: "brick" }, { id: "quill" }]));
   if (args[0] === "automations") return ok(JSON.stringify({ jobs: [] }));
   return { code: 1, stdout: "", stderr: `unexpected: ${args.join(" ")}` };
@@ -32,9 +37,8 @@ export const workshopHostRun: ClawCommandRunner = async (args) => {
 };
 export const SCOUT_ITEM = "squad:host-agent-fit:researcher:scout";
 
-/** The suggestion quill's skill produces for the crew squad, and the workflow it holds. */
-export const SKILL_ITEM = "skill-slot:plan-build-review";
-export const SKILL_WORKFLOW = "plan-build-review";
+/** The mechanical signal id emitted for crew's repeated finished ad-hoc chain. */
+export const SKILL_ITEM = "repeated-sequence:40490702725d";
 
 export const notesPass = {
   id: "notes-pass",

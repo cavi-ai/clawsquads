@@ -24,7 +24,9 @@ Avoid duplicate owners, planning cards that restate the brief, review loops, inv
 
 ## Save and run
 
-Submit the complete `workflow` through `squad_workflow_propose`. Use lower-kebab IDs, a goal and steps with IDs, titles and runners. Reuse an ID only to revise that workflow.
+Check `squad_roster` saved workflows before proposing. When adding, removing, or modifying steps on an existing workflow, update that workflow in place by calling `squad_workflow_propose` with its existing `workflow.id` and the full updated `steps` array — never create a duplicate workflow alongside it unless the operator explicitly asked for a separate workflow (`allowSeparateWorkflow: true`).
+
+Submit the complete `workflow` through `squad_workflow_propose`. Use reusable lower-kebab IDs, a goal and steps with IDs, titles and runners. Never create per-run, dated, or shift-stamped workflow IDs or names (e.g., `pipeline-20261231-s6`); keep workflows reusable and start each run with `squad_workflow_run`.
 
 By default the coordinator's proposal is saved to the squad at once. Member proposals follow the configured submission mode. A revision that removes an approval goes to the operator. Check the returned status. If execution was requested and the workflow is saved, start it with `squad_workflow_run` and `workflowId`.
 

@@ -1,5 +1,6 @@
 // `clawsquads workshop`: the Workshop's list from the terminal, one item in full, and applying or
 // discarding one.
+import { runWorkshopDraft } from "../../actions/workshop-draft-action.js";
 import { resolveWorkshopMode } from "../../config.js";
 import { createWorkflowApplier } from "../../workflow/workflow-apply.js";
 import { boardPortFor } from "../../workboard/adapters/index.js";
@@ -25,15 +26,31 @@ const summary = (item: WorkshopItem) => ({
   source: item.source,
   kind: item.kind,
   title: item.title,
-  workflowId: item.workflowId,
-  steps: item.workflow.steps.length,
-  replaces: item.replaces,
-  ...(item.submittedBy ? { submittedBy: item.submittedBy } : {}),
-  ...(item.submittedAt ? { submittedAt: item.submittedAt } : {}),
+  ...(item.source === "proposal"
+    ? {
+        workflowId: item.workflowId,
+        steps: item.workflow.steps.length,
+        replaces: item.replaces,
+        ...(item.submittedBy ? { submittedBy: item.submittedBy } : {}),
+        ...(item.submittedAt ? { submittedAt: item.submittedAt } : {}),
+      }
+    : {
+        ...(item.targetWorkflowId ? { targetWorkflowId: item.targetWorkflowId } : {}),
+        ...(item.project ? { project: item.project } : {}),
+        replaces: item.replaces,
+        draftInstruction: item.draftInstruction,
+      }),
   errors: item.errors,
 });
 
 function row(item: WorkshopItem): string {
+  if (item.source === "suggestion") {
+    const facts = [
+      item.targetWorkflowId ? `updates workflow ${item.targetWorkflowId}` : "new workflow brief",
+      ...(item.project ? [`project ${item.project}`] : []),
+    ];
+    return `${item.id}  ${item.kind}  ${item.title} (${facts.join(", ")})`;
+  }
   const steps = item.workflow.steps.length;
   const facts = [`workflow ${item.workflowId}`, `${steps} ${steps === 1 ? "step" : "steps"}`, item.replaces ? "changes a workflow the squad has" : "new"];
   const refused = item.errors.length ? `; cannot be applied: ${item.errors.join("; ")}` : "";
@@ -66,7 +83,7 @@ export function registerWorkshopCommands(command: CliCommand, ctx: CliContext): 
   };
   const workshop = command
     .command("workshop")
-    .description("Workflow and squad suggestions and pending workflow proposals for a squad: list, show, apply, discard");
+    .description("Workflow and squad suggestions and pending workflow proposals for a squad: list, show, draft, apply, discard");
 
   /** A refused command: errors on stdout as JSON, or one logger line each, and exit 1. */
   const fail = (opts: WorkshopOptions, errors: string[]): void => refuseCommand(ctx, opts, errors);
@@ -85,6 +102,23 @@ export function registerWorkshopCommands(command: CliCommand, ctx: CliContext): 
     }
     return { squadId, manifest, itemId };
   };
+
+  workshop
+    .command("draft")
+    .description("Ask the coordinator to draft a workflow from a Workshop signal and print it for review")
+    .requiredOption("--squad <id>", "Squad id in the squads home")
+    .requiredOption("--id <item>", "Signal id from workshop list")
+    .option("--json", "Print JSON errors", false)
+    .action(async (opts: WorkshopOptions) => {
+      const at = target(opts, true);
+      if (!at) return;
+      const result = await runWorkshopDraft({
+        run: runClawCommand, getManifest: () => registry.get(at.squadId)?.manifest ?? null,
+        registry, readHostConfig, workshop: deps,
+      }, at.manifest, { id: at.itemId });
+      if (!result.ok) return fail(opts, result.errors);
+      writeJson(result);
+    });
 
   workshop
     .command("list")
@@ -138,8 +172,12 @@ export function registerWorkshopCommands(command: CliCommand, ctx: CliContext): 
       api.logger.info(row(item));
       for (const line of item.why) api.logger.info(`why: ${line}`);
       if (item.evidence.length) api.logger.info(`rests on: ${item.evidence.join(", ")}`);
-      if (!item.diff.length) api.logger.info("the same as the workflow the squad has now");
-      for (const line of item.diff) api.logger.info(line);
+      if (item.source === "suggestion") {
+        api.logger.info(`draft instruction: ${item.draftInstruction}`);
+      } else {
+        if (!item.diff.length) api.logger.info("the same as the workflow the squad has now");
+        for (const line of item.diff) api.logger.info(line);
+      }
     });
 
   workshop

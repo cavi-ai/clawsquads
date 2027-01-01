@@ -449,15 +449,25 @@ export function activeLobsterMarkerPath(stateDir: string, workflowId: string): s
   return path.join(stateDir, "active", `${createHash("sha256").update(workflowId).digest("hex")}.json`);
 }
 
+/** Serialize checkpoint replacement with discard without taking the resume decision lock twice. */
+export function withLobsterCheckpointWrite<T>(file: string, write: () => Promise<T>): Promise<T> {
+  return withWriteLock(`${file}.write`, write);
+}
+
 /** A file removed by a completed run is absent. Any other failure leaves its ownership uncertain. */
-async function readLobsterRecord(file: string) {
+export async function readLobsterJson(file: string): Promise<Record<string, unknown> | null | undefined> {
   try {
-    const record = asRecord(JSON.parse(await fs.readFile(file, "utf8")));
-    if (typeof record?.squadId !== "string" || !record.squadId || typeof record.workflowId !== "string" || !record.workflowId) return null;
-    return record;
+    return asRecord(JSON.parse(await fs.readFile(file, "utf8"))) ?? null;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
   }
+}
+
+export async function readLobsterActiveMarker(file: string): Promise<Record<string, unknown> | null | undefined> {
+  const record = await readLobsterJson(file);
+  if (record === undefined) return undefined;
+  if (!record || typeof record.squadId !== "string" || !record.squadId || typeof record.workflowId !== "string" || !record.workflowId) return null;
+  return record;
 }
 
 /** Detects an active in-flight Lobster run marker (live process) or open Lobster approval checkpoint. */
@@ -469,7 +479,7 @@ export async function openLobsterRunConflict(
 ): Promise<string | undefined> {
   const dir = stateDir ?? squadLobsterStateDir(squadId);
   const markerPath = activeLobsterMarkerPath(dir, workflowId);
-  const marker = await readLobsterRecord(markerPath);
+  const marker = await readLobsterActiveMarker(markerPath);
   if (marker !== undefined) {
     if (!marker || marker.squadId !== squadId || marker.workflowId !== workflowId) {
       return `Cannot verify the active Lobster run for ${workflowId}. Check the run marker before retrying.`;
@@ -482,11 +492,15 @@ export async function openLobsterRunConflict(
   if (!files) return `Cannot verify Lobster checkpoints for squad ${squadId}. Check the directory permissions before retrying.`;
   for (const name of files) {
     if (!name.endsWith(".json")) continue;
-    const cp = await readLobsterRecord(path.join(checkpointDir, name));
-    if (cp === null) return `Cannot verify Lobster checkpoint ${name} for squad ${squadId}. Check its contents and permissions before retrying.`;
-    if (cp?.squadId !== squadId || cp.workflowId !== workflowId) continue;
+    const cp = await readLobsterJson(path.join(checkpointDir, name));
+    if (cp === undefined) continue;
+    if (!cp || typeof cp.workflowId !== "string" || !cp.workflowId.trim()) {
+      return `Cannot verify Lobster checkpoint ${name} for squad ${squadId}. Check its contents and permissions, or discard the stale checkpoint before retrying.`;
+    }
+    if (typeof cp.squadId === "string" && cp.squadId && cp.squadId !== squadId) continue;
+    if (cp.workflowId !== workflowId) continue;
     if (allowedRevision && cp.revision === allowedRevision) continue;
-    return `Workflow ${workflowId} already has a Lobster run awaiting approval. Approve or cancel it before starting another run.`;
+    return `Workflow ${workflowId} already has a Lobster run awaiting approval (${name}). Approve or cancel it before starting another run.`;
   }
   return undefined;
 }

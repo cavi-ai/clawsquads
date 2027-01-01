@@ -80,11 +80,11 @@ export function libraryConnectionsModel(snapshot) {
   } else if (k.enabled && k.store) {
     var memberCount = k.store.members.length;
     var connected = memberCount > 0 && !k.missing.length;
-    var kDetail = k.store.label + " · " + memberCount + (memberCount === 1 ? " squad member" : " squad members");
+    var kDetail = k.store.label + " · " + memberCount + (memberCount === 1 ? " standing agent" : " standing agents") + " (ephemerals excluded)";
     out.push({ id: "knowledge", scope: "host", name: "OpenClaw Knowledge", status: connected ? "connected" : "off", statusLabel: connected ? "Connected" : memberCount ? "Partial squad access" : "No squad access", detail: kDetail, path: "", countLabel: "", action: null });
   } else if (k.enabled) {
     var label = k.isolated ? "Individual libraries" : "No squad store";
-    var detail = k.isolated ? "Each squad member has a separate Knowledge store." : "Knowledge is active on this host.";
+    var detail = k.isolated ? "Each standing agent (coordinator and specialists) has its own Knowledge store; ephemeral profiles do not." : "Knowledge is active on this host.";
     out.push({ id: "knowledge", scope: "host", name: "OpenClaw Knowledge", status: k.isolated ? "individual" : "off", statusLabel: label, detail: detail, path: "", countLabel: "", action: null });
   } else {
     out.push({ id: "knowledge", scope: "host", name: "OpenClaw Knowledge", status: "off", statusLabel: "Off on host", detail: "Knowledge plugin is off on this OpenClaw host.", path: "", countLabel: "", action: null });

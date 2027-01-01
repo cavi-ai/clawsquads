@@ -30,7 +30,7 @@ import { directStepSessionKey, runDirectWorkflowStep } from "../direct/direct-ru
 import { writeSquadPipelineFile } from "../pipeline-file.js";
 import { DIRECT_WORKFLOW_CARD_LABEL, lobsterWorkflowCardKey, workflowHandoffLink, workflowLinkOfCard } from "../workflow-card-link.js";
 import { loadWorkflowRun } from "../workflow-gates.js";
-import { activeLobsterMarkerPath, activeWorkflowRunConflict, approvalBinding, approvalKey, buildWorkflowStepCardSpec, heldApproval, openLobsterRunConflict, readBoardCards, requiresWorkflowBoardCheck, squadLobsterStateDir, withWorkflowRunLock, workflowCardLabels, workflowRevision } from "../workflow-run.js";
+import { activeLobsterMarkerPath, activeWorkflowRunConflict, approvalBinding, approvalKey, buildWorkflowStepCardSpec, heldApproval, openLobsterRunConflict, readBoardCards, requiresWorkflowBoardCheck, squadLobsterStateDir, withLobsterCheckpointWrite, withWorkflowRunLock, workflowCardLabels, workflowRevision } from "../workflow-run.js";
 import { workflowStartConflict } from "../workflow-revision.js";
 import { asRecord, fail, failureText, type Failure } from "../../values.js";
 
@@ -405,7 +405,6 @@ type ApprovalContext = {
   callGateway?: GatewayRpcCaller;
   ledger?: WorkflowApprovalPort & Partial<AgentRunPort> & LedgerStatus;
 };
-
 async function recordCheckpoint(
   stateDir: string,
   result: LobsterRunResult,
@@ -417,11 +416,11 @@ async function recordCheckpoint(
   }
   const { resumeToken, approvalId } = result.requiresApproval;
   const checkpoint: Checkpoint = { ...details, resumeToken, approvalId };
-  for (const id of new Set([resumeToken, approvalId])) {
-    if (id) await atomicWrite(checkpointFile(stateDir, id), JSON.stringify(checkpoint), { mode: 0o600, dirMode: 0o700 });
+  for (const id of new Set([resumeToken, approvalId].filter((value) => value !== undefined))) {
+    const file = checkpointFile(stateDir, id);
+    await withLobsterCheckpointWrite(file, () => atomicWrite(file, JSON.stringify(checkpoint), { mode: 0o600, dirMode: 0o700 }));
   }
 }
-
 export type RunSquadLobsterOptions = GatewayInvokeOptions & {
   manifest: SquadManifest;
   manifestPath?: string;

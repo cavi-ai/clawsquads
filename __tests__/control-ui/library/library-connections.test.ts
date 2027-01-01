@@ -184,7 +184,9 @@ describe("Library connection status and Connections panel", () => {
     const adv = document.querySelector("details.lib-host-advanced");
     expect(adv?.hasAttribute("open")).toBe(true);
     expect(adv?.querySelector(".lib-conn-setup")?.textContent).toContain("Configure host-wide Knowledge");
-    expect(adv?.querySelector(".lib-conn-setup")?.textContent).toContain("One shared library for the team");
+    expect(adv?.querySelector(".lib-conn-setup")?.textContent).toContain("One shared library for standing agents");
+    expect(adv?.querySelector(".lib-conn-setup")?.textContent).toContain("One library per standing agent");
+    expect(adv?.querySelector(".lib-conn-setup")?.textContent).toContain("ephemeral profiles do not get Knowledge stores");
   });
 
   it("renders Quick clip panel only when state.libClipOpen is true", () => {
@@ -304,5 +306,26 @@ describe("Library connection status and Connections panel", () => {
     expect(document.querySelector('[data-conn-id="obsidian"]')?.textContent).toContain("/Users/test/Vault");
     expect(document.querySelector('[data-conn-id="obsidian"] [data-goto="/node=squad"]')?.textContent).toBe("Squad settings");
     expect(document.querySelector('[data-lib-connections="1"]')?.textContent).toBe("Connections (3/3)");
+  });
+
+  it("explains that Knowledge stores apply only to standing agents and exclude ephemerals", () => {
+    const shared = loadLibraryTab(makeLibrarySnapshot(), {
+      libraryConnectionsOpen: true,
+      live: { knowledge: { enabled: true, memorySlot: "knowledge", store: { key: "k", label: "Crew Library", members: ["lead", "builder"] }, missing: [] } },
+      libSetup: { choice: "knowledge", mode: "team", switchMemory: false, plan: { changes: [{ path: "plugins.entries.knowledge.config.stores.squad-alpha", after: { label: "Alpha Library", agents: ["lead", "builder"] } }], refusals: [] }, planning: false, busy: false, done: false, errors: null },
+    });
+    const sharedHtml = shared.renderLibrary();
+    expect(sharedHtml).toContain("Crew Library · 2 standing agents (ephemerals excluded)");
+    expect(sharedHtml).toContain("Crew Library · 2 standing agents");
+    expect(sharedHtml).toContain("Create the library “Alpha Library” for 2 standing agents.");
+
+    const isolated = loadLibraryTab(makeLibrarySnapshot(), {
+      libraryConnectionsOpen: true,
+      live: { knowledge: { enabled: true, memorySlot: "knowledge", store: null, isolated: true, missing: [] } },
+    });
+    const isolatedDoc = parseHTML(isolated.renderLibrary()).document;
+    expect(isolatedDoc.querySelector('[data-conn-id="knowledge"]')?.textContent).toContain(
+      "Each standing agent (coordinator and specialists) has its own Knowledge store; ephemeral profiles do not.",
+    );
   });
 });

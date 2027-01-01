@@ -156,13 +156,13 @@ describe("askWorkflowPropose", () => {
     expect(state.workflowAskBusy).toBe(false);
   });
 
-  it("allocates a distinct bounded ID for a new design and rechecks on save", async () => {
+  it("allocates a distinct bounded ID for a separate new design and rechecks on save", async () => {
     const id = "a".repeat(48);
     const existing = workflowFixture({ id, name: "Existing" });
     const snapshot = workflowSnapshot([existing]);
     const state = baseWorkflowState();
     const post = vi.fn().mockResolvedValueOnce({ ok: true, proposal: workflowFixture({ id }) }).mockResolvedValueOnce({ ok: true });
-    const api = loadWorkflowHelpers(snapshot, state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument({ goal: "Another workflow" }));
+    const api = loadWorkflowHelpers(snapshot, state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument({ goal: "Another workflow", wfTarget: "__new__" }));
     await api.askWorkflowPropose();
     const allocated = "a".repeat(46) + "-2";
     expect(state.workflowProposal).toMatchObject({ id: allocated });

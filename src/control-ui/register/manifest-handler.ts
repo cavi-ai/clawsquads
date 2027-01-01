@@ -13,7 +13,7 @@ import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
 import { workflowRevision } from "../../workflow/workflow-run.js";
 import { ensureSquadWorkflowDirs } from "../../workflow/workflow-dirs.js";
 import { planWorkflowPathRepair } from "../../tab-rules/workflow-path-repair.js";
-import { workflowPathRepairError } from "../../workflow/verify-path-repair.js";
+import { workflowPathMoveError, workflowPathRepairError } from "../../workflow/verify-path-repair.js";
 import { writeWithWorkflowScheduleCleanup } from "../../workflow/workflow-schedules.js";
 import { validateWorkflowProposal, workflowProposalId } from "../../workflow/workflow-proposals.js";
 import { formatDoctorFindings, listHostModelsFull } from "../../squad/health/squad-doctor.js";
@@ -284,6 +284,12 @@ async function saveSquadEdit(
       return true;
     }
     edit.manifest = repair.manifest;
+  } else {
+    const error = await workflowPathMoveError(current, edit.manifest);
+    if (error) {
+      json(res, 422, cors, { ok: false, errors: [error], nonce: nonces.mint(scope()) });
+      return true;
+    }
   }
   const { findings, errors: doctorErrors } = await computeNewDoctorErrors(ctx, current, edit.manifest);
   if (doctorErrors.length) {

@@ -5,7 +5,7 @@ import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
 import { openLedger } from "../../../src/ledger/store.js";
 import { listManifestHistory } from "../../../src/manifest/squad-history.js";
 import { listWorkshop } from "../../../src/workshop/workshop.js";
-import { notesPass, SKILL_ITEM, SKILL_WORKFLOW, workshopFixture, workshopHostRun, workshopPanelDeps } from "../../helpers/workshop-fixture.js";
+import { notesPass, SKILL_ITEM, workshopFixture, workshopHostRun, workshopPanelDeps } from "../../helpers/workshop-fixture.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -60,36 +60,37 @@ describe("runPanelAction on a squad suggestion", () => {
 });
 
 describe("runPanelAction: workshop-item-apply", () => {
-  it("puts the workflow in squad.json and the suggestion leaves the list", async () => {
-    const { panelDeps, ids, workflowIds, manifestPath } = await setup();
+  it("refuses to apply a mechanical Workshop signal directly and leaves squad.json untouched", async () => {
+    const { panelDeps, ids, workflowIds, text } = await setup();
+    const before = await text();
     expect(await workflowIds()).toEqual([]);
     expect(await ids()).toContain(SKILL_ITEM);
     const result = await runPanelAction(panelDeps, "workshop-item-apply", { id: SKILL_ITEM });
-    expect(result).toEqual({ ok: true, id: SKILL_ITEM, workflowId: SKILL_WORKFLOW, applied: true });
-    expect(await workflowIds()).toEqual([SKILL_WORKFLOW]);
-    expect(await ids()).not.toContain(SKILL_ITEM);
-    expect((await listManifestHistory(manifestPath)).current?.actor).toBe("tab");
+    expect(result).toEqual({
+      ok: false,
+      errors: ["Mechanical Workshop signals are not applied directly; draft a workflow revision with the coordinator first."],
+    });
+    expect(await workflowIds()).toEqual([]);
+    expect(await text()).toBe(before);
   });
 
-  it("applies the item the list showed, and refuses one that changed since", async () => {
-    const { panelDeps, deps, manifest, text, workflowIds } = await setup();
+  it("refuses a stale digest on a mechanical signal without writing squad.json", async () => {
+    const { panelDeps, text } = await setup();
     const before = await text();
     const stale = await runPanelAction(panelDeps, "workshop-item-apply", { id: SKILL_ITEM, digest: "0000000000000000" });
     expect(stale).toEqual({ ok: false, errors: [`${SKILL_ITEM} changed since it was shown. Refresh the Workshop and read it again.`] });
     expect(await text()).toBe(before);
-    const shown = (await listWorkshop(deps, manifest())).items.find((item) => item.id === SKILL_ITEM)!;
-    expect((await runPanelAction(panelDeps, "workshop-item-apply", { id: SKILL_ITEM, digest: shown.digest })).ok).toBe(true);
-    expect(await workflowIds()).toEqual([SKILL_WORKFLOW]);
   });
 
   it("saves a pending proposal and clears it from pending", async () => {
-    const { panelDeps, proposals, workflowIds, deps, manifest } = await setup();
+    const { panelDeps, proposals, workflowIds, deps, manifest, manifestPath } = await setup();
     await proposals.put("crew", notesPass as never, "quill");
     const { id, digest } = (await listWorkshop(deps, manifest())).items[0]!;
     const result = await runPanelAction(panelDeps, "workshop-item-apply", { id, digest });
     expect(result).toEqual({ ok: true, id: "proposal:notes-pass", workflowId: "notes-pass", applied: true });
     expect(await workflowIds()).toEqual(["notes-pass"]);
     expect(await proposals.list("crew")).toEqual([]);
+    expect((await listManifestHistory(manifestPath)).current?.actor).toBe("tab");
   });
 
   it("refuses a proposal the squad cannot run, an unknown item and a call without an id", async () => {
@@ -133,8 +134,8 @@ describe("runPanelAction: workshop-item-discard", () => {
   it("changes no manifest and keeps the suggestion out of the list", async () => {
     const { panelDeps, ids, text, store } = await setup();
     const before = await text();
+    expect(await ids()).toContain(SKILL_ITEM);
     const others = (await ids()).filter((id) => id !== SKILL_ITEM);
-    expect(others.length).toBeGreaterThan(0);
     expect(await runPanelAction(panelDeps, "workshop-item-discard", { id: SKILL_ITEM })).toEqual({ ok: true, id: SKILL_ITEM, discarded: true });
     expect(await text()).toBe(before);
     expect(await ids()).toEqual(others);
