@@ -79,6 +79,7 @@ describe("cli registration", () => {
       "clawsquads workflow withdraw",
       "clawsquads workshop apply",
       "clawsquads workshop discard",
+      "clawsquads workshop draft",
       "clawsquads workshop list",
       "clawsquads workshop show",
     ]);

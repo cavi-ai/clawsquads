@@ -70,6 +70,7 @@ function makePanelHarness(hostConfig?: unknown, beforeWorkboardList?: () => Prom
   const dir = mkdtempSync(path.join(os.tmpdir(), "wave10a-"));
   const initial = makeManifest();
   const written: SquadManifest[] = [];
+  const workflowProposals = createWorkflowProposalStore(path.join(dir, "workflow-proposals"));
   const registry = createStaticRegistry([{ id: "squad-alpha", path: path.join(dir, "squad.json"), manifest: initial }]);
   registerControlUiPanel(api, {
     registry,
@@ -77,7 +78,7 @@ function makePanelHarness(hostConfig?: unknown, beforeWorkboardList?: () => Prom
     hostConfig,
     ledger: openLedger(":memory:"),
     lastSquadPath: path.join(dir, "panel-last-squad.json"),
-    workflowProposals: createWorkflowProposalStore(path.join(dir, "workflow-proposals")),
+    workflowProposals,
     workshopDir: path.join(dir, "workshop"),
     writeManifest: async (_p, m) => {
       written.push(m);
@@ -111,7 +112,7 @@ function makePanelHarness(hostConfig?: unknown, beforeWorkboardList?: () => Prom
     await route.handler(req, io);
     return res;
   };
-  return { calls, written, initial, get, manifestRoute, actionRoute, invoke };
+  return { calls, written, initial, workflowProposals, get, manifestRoute, actionRoute, invoke };
 }
 
 describe("Wave 10A: fast saves, async approvals, and explicit wizard models", () => {
@@ -147,6 +148,10 @@ describe("Wave 10A: fast saves, async approvals, and explicit wizard models", ()
     expect(ASYNC_PANEL_ACTIONS.has("workshop-item-apply")).toBe(true);
 
     const h = makePanelHarness();
+    await h.workflowProposals.put(h.initial.id, {
+      id: "release-notes",
+      steps: [{ id: "draft", runner: "member-three", title: "Draft release notes" }],
+    }, "member-three");
     const page = await h.invoke(h.get, "GET", PANEL_PATH);
     const nonce = page.body.match(/"nonce":"([^"]+)"/)![1]!;
 

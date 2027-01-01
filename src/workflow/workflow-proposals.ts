@@ -18,6 +18,7 @@ import {
   listFirstClassMembers,
   listProjects,
   listSharedMembers,
+  listWorkflows,
   squadWorkflowSchema,
   workflowContextError,
   type SquadManifest,
@@ -86,17 +87,123 @@ function schemaIssueLine(raw: unknown, issue: z.ZodIssue): string {
 
 export type WorkflowProposalValidation = { ok: true; workflow: SquadWorkflow } | { ok: false; errors: string[] };
 
+const COMPACT_DATE_STAMP_RE = /(?:^|[^a-z0-9])20\d{6}(?=$|[^a-z0-9])/i;
+const ISO_DATE_STAMP_RE = /(?:^|[^a-z0-9])20\d{2}-\d{2}-\d{2}(?=$|[^a-z0-9])/i;
+const BATCH_CONTEXT_RE = /(?:^|[^a-z0-9])(?:pipeline|run|batch|shift)(?=$|[^a-z0-9])/i;
+const SHIFT_SUFFIX_RE = /(?:^|[-_\s])s\d+(?=$|[^a-z0-9])/i;
+const SHIFT_WORD_RE = /(?:^|[^a-z0-9])shift[-_\s]?\d+(?=$|[^a-z0-9])/i;
+const COLON_RUN_PAREN_RE = /:\s*run\s*\(/i;
+
+/**
+ * Flags ephemeral single-run, dated, or shift-stamped workflow IDs or display names.
+ * Only checked when creating a new workflow ID so existing saved workflows remain editable.
+ */
+export function perRunWorkflowStampIssue(workflow: Pick<SquadWorkflow, "id" | "name">): string | undefined {
+  const fields = [workflow.id, workflow.name ?? ""].filter(Boolean);
+  const hasBatchWord = fields.some((text) => BATCH_CONTEXT_RE.test(text));
+  const stamped = fields.some(
+    (text) =>
+      COMPACT_DATE_STAMP_RE.test(text) ||
+      ISO_DATE_STAMP_RE.test(text) ||
+      SHIFT_WORD_RE.test(text) ||
+      COLON_RUN_PAREN_RE.test(text) ||
+      (hasBatchWord && SHIFT_SUFFIX_RE.test(text)),
+  );
+  if (!stamped) return undefined;
+  return (
+    `workflow ${JSON.stringify(workflow.id)}${workflow.name ? ` (${JSON.stringify(workflow.name)})` : ""} ` +
+    "uses a per-run, dated, or shift-stamped identifier; update the reusable workflow by its existing id instead and start each run with squad_workflow_run"
+  );
+}
+
+const WORKFLOW_NAME_STOPWORDS = new Set(["the", "a", "an", "nonstop", "workflow", "new"]);
+
+function normalizeWorkflowNameStem(name: string | undefined): string {
+  if (!name) return "";
+  return name
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length > 0 && !WORKFLOW_NAME_STOPWORDS.has(token) && !/^v\d+$/.test(token))
+    .join(" ");
+}
+
+const stepBindingKey = (step: SquadWorkflowStep): string => `${step.runner}::${step.ephemeral ?? ""}`;
+
+function isOrderedSubsequence(shorter: readonly string[], longer: readonly string[]): boolean {
+  let i = 0;
+  for (let j = 0; j < longer.length && i < shorter.length; j += 1) {
+    if (longer[j] === shorter[i]) i += 1;
+  }
+  return i === shorter.length;
+}
+
+function normalizedStepTitleOverlap(a: readonly SquadWorkflowStep[], b: readonly SquadWorkflowStep[]): number {
+  const normalize = (title: string) => title.toLowerCase().replace(/[0-9]+/g, "#").replace(/[^a-z0-9#\s]+/g, " ").replace(/\s+/g, " ").trim();
+  const setA = new Set(a.map((step) => normalize(step.title)).filter(Boolean));
+  const setB = new Set(b.map((step) => normalize(step.title)).filter(Boolean));
+  if (!setA.size || !setB.size) return 0;
+  let hits = 0;
+  for (const title of setA) {
+    if (setB.has(title)) hits += 1;
+  }
+  return hits / Math.min(setA.size, setB.size);
+}
+
+/**
+ * Finds an existing saved workflow in the same squad/project whose name stem or step bindings
+ * closely match a brand-new workflow proposal, so agents update in place instead of duplicating.
+ */
+export function findOverlappingSavedWorkflow(manifest: SquadManifest, candidate: SquadWorkflow): SquadWorkflow | undefined {
+  const saved = listWorkflows(manifest);
+  if (saved.some((workflow) => workflow.id === candidate.id)) return undefined;
+  const candidateProject = candidate.project ?? "";
+  const candidateStem = normalizeWorkflowNameStem(candidate.name ?? candidate.id);
+  const coordId = manifest.coordinator.id;
+  const isSpecialistOrEphemeral = (step: SquadWorkflowStep) => step.runner !== coordId || Boolean(step.ephemeral);
+  const candBindings = new Set(candidate.steps.filter(isSpecialistOrEphemeral).map(stepBindingKey));
+  const candSeq = candidate.steps.map(stepBindingKey);
+
+  for (const existing of saved) {
+    if ((existing.project ?? "") !== candidateProject) continue;
+    const existingStem = normalizeWorkflowNameStem(existing.name ?? existing.id);
+    if (candidateStem && existingStem && candidateStem === existingStem) return existing;
+    if (candidate.steps.length < 2 || existing.steps.length < 2) continue;
+    if (normalizedStepTitleOverlap(candidate.steps, existing.steps) < 0.6) continue;
+
+    const existBindings = new Set(existing.steps.filter(isSpecialistOrEphemeral).map(stepBindingKey));
+    if (candBindings.size > 0 && existBindings.size > 0) {
+      let intersection = 0;
+      for (const binding of candBindings) {
+        if (existBindings.has(binding)) intersection += 1;
+      }
+      const containment = intersection / Math.min(candBindings.size, existBindings.size);
+      const union = candBindings.size + existBindings.size - intersection;
+      const jaccard = union > 0 ? intersection / union : 0;
+      if (containment >= 0.6 || jaccard >= 0.6) return existing;
+    }
+
+    const existSeq = existing.steps.map(stepBindingKey);
+    const [shorter, longer] = candSeq.length <= existSeq.length ? [candSeq, existSeq] : [existSeq, candSeq];
+    if (longer.length - shorter.length <= 2 && isOrderedSubsequence(shorter, longer)) return existing;
+  }
+  return undefined;
+}
+
 /**
  * The one validation a workflow proposal passes before it is stored or shown for approval. Every
  * error names the step id and the field it is about.
  */
-export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown, hostConfig?: unknown, registry?: Pick<SquadRegistry, "byMember">): WorkflowProposalValidation {
+export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown, hostConfig?: unknown, registry?: Pick<SquadRegistry, "byMember">, options?: { repairingPaths?: boolean }): WorkflowProposalValidation {
   const parsed = workflowProposalSchema.safeParse(raw);
   if (!parsed.success) {
     return { ok: false, errors: parsed.error.issues.map((issue) => schemaIssueLine(raw, issue)) };
   }
   const workflow = parsed.data;
   const errors: string[] = [];
+  if (!listWorkflows(manifest).some((existing) => existing.id === workflow.id)) {
+    const stampIssue = perRunWorkflowStampIssue(workflow);
+    if (stampIssue) errors.push(stampIssue);
+  }
   if (workflow.steps.length === 0) {
     errors.push("steps: a workflow needs at least one step");
   }
@@ -139,10 +246,10 @@ export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown, 
       errors.push(`dir: workflow ${JSON.stringify(workflow.id)} dir ${workflow.dir} overlaps privateRoot ${manifest.privateRoot}`);
     }
   }
-  const dirIssue = workflowDirTemporaryIssue(workflow);
-  if (dirIssue) errors.push(dirIssue);
-  for (const issue of workflowTemporaryPathIssues(manifest, workflow)) {
-    errors.push(issue.message);
+  if (!options?.repairingPaths) {
+    const dirIssue = workflowDirTemporaryIssue(workflow);
+    if (dirIssue) errors.push(dirIssue);
+    for (const issue of workflowTemporaryPathIssues(manifest, workflow)) errors.push(issue.message);
   }
   for (const dangling of findDanglingNeeds(workflow.steps)) {
     errors.push(

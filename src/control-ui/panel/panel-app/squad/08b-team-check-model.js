@@ -174,7 +174,7 @@ export function renderTeamCheck() {
   html += typeof renderStaffingChecks === "function" ? renderStaffingChecks() : "";
   if (model.errors.length + otherWarns.length + staffing.length > 0) {
     var hasTmpErr = model.errors.concat(otherWarns).some(function (f) { return f && (f.code === "workflow-tmp-path" || f.code === "workflow-tmp-note-ref"); });
-    var fixTmpBtn = hasTmpErr ? '<button type="button" class="btn sm" data-health-fix="fix-workflow-tmp:*"' + (state.healthFixBusy ? " disabled" : "") + ">Fix all workflow paths</button> " : "";
+    var fixTmpBtn = hasTmpErr ? '<button type="button" class="btn sm" data-health-fix="fix-workflow-tmp:*"' + (state.healthFixBusy ? " disabled" : "") + ">Ask AI to fix workflow paths</button> " : "";
     html += '<div class="teamcheck-fix-link">' + fixTmpBtn + '<button type="button" class="btn ghost sm" data-open-staffing="1">Open Staffing &amp; Health</button></div>';
   }
   html += renderSyncBlock();

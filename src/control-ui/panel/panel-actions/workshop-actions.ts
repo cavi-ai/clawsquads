@@ -7,26 +7,37 @@ import { applyWorkshopItem, discardSquadSuggestion, discardWorkshopItem } from "
 import { str } from "../../../actions/helpers.js";
 import type { PanelActionDeps, PanelActionResult } from "../../../actions/types.js";
 
-/** Read-only: the squad's workflow suggestions, with the sources that could not be read. */
-export async function runWorkshopSuggest(deps: PanelActionDeps, manifest: SquadManifest): Promise<PanelActionResult> {
+async function loadWorkshopSuggestions(deps: PanelActionDeps, manifest: SquadManifest) {
+  const src = deps.workshop?.sources;
+  const callGateway = src?.callGateway ?? deps.callGateway;
+  const readAgentSkills = src?.readAgentSkills ?? deps.readAgentSkills;
+  const readHostConfig = src?.readHostConfig ?? deps.readHostConfig;
+  const ledger = src?.ledger ?? deps.ledger;
   const { notes, ...input } = await gatherSuggestInput(
     {
-      run: deps.run,
-      ...(deps.callGateway ? { callGateway: deps.callGateway } : {}),
-      ...(deps.readAgentSkills ? { readAgentSkills: deps.readAgentSkills } : {}),
-      ...(deps.ledger ? { ledger: deps.ledger } : {}),
+      run: src?.run ?? deps.run,
+      ...(callGateway ? { callGateway } : {}),
+      ...(readHostConfig ? { readHostConfig } : {}),
+      ...(readAgentSkills ? { readAgentSkills } : {}),
+      ...(ledger ? { ledger } : {}),
+      ...(src?.readProjects ? { readProjects: src.readProjects } : {}),
     },
     manifest,
   );
   return {
-    ok: true,
     suggestions: suggestWorkflows({
       ...input,
-      ...(deps.readHostConfig ? { hostConfig: deps.readHostConfig() } : {}),
+      ...(readHostConfig ? { hostConfig: readHostConfig() } : {}),
       ...(deps.registry ? { registry: deps.registry } : {}),
     }),
     notes,
   };
+}
+
+/** Read-only: the squad's mechanical Workshop signals, with the sources that could not be read. */
+export async function runWorkshopSuggest(deps: PanelActionDeps, manifest: SquadManifest): Promise<PanelActionResult> {
+  const { suggestions, notes } = await loadWorkshopSuggestions(deps, manifest);
+  return { ok: true, suggestions, notes };
 }
 
 /** A pending proposal can be replaced under the same id. Missing review data must fail closed. */

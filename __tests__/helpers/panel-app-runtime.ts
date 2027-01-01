@@ -111,7 +111,7 @@ export type FakeInputLike = { dataset: { f?: string }; type?: string; checked?: 
 /** A fake `document` supporting both readForm()'s `getElementById("drawer").querySelectorAll(...)`
  * path and workflowGoalValue()'s direct `querySelector('#drawer [data-f="goal"]')` — everything
  * both the proposal editor's form fields and the goal textarea ever touch. */
-export function fakeWorkflowDrawerDocument(opts: { goal?: string; project?: string; fieldInputs?: FakeInputLike[] } = {}): unknown {
+export function fakeWorkflowDrawerDocument(opts: { goal?: string; project?: string; wfTarget?: string; fieldInputs?: FakeInputLike[] } = {}): unknown {
   const drawer = {
     querySelectorAll(selector: string): FakeInputLike[] {
       if (selector === "[data-f]") return opts.fieldInputs ?? [];
@@ -123,6 +123,7 @@ export function fakeWorkflowDrawerDocument(opts: { goal?: string; project?: stri
     querySelector: (selector: string) => {
       if (selector === '#drawer [data-f="goal"]' && opts.goal !== undefined) return { value: opts.goal };
       if (selector === '#drawer [data-f="wfProject"]' && opts.project !== undefined) return { value: opts.project };
+      if (selector === '#drawer [data-f="wfTarget"]' && opts.wfTarget !== undefined) return { value: opts.wfTarget };
       return null;
     },
   };

@@ -107,6 +107,9 @@ export async function applyWorkshopItem(deps: WorkshopDeps, manifest: SquadManif
   const found = await findWorkshopItem(deps, manifest, itemId, digest);
   if (!found.ok) return found;
   const { item } = found;
+  if (item.source === "suggestion") {
+    return { ok: false, errors: ["Mechanical Workshop signals are not applied directly; draft a workflow revision with the coordinator first."] };
+  }
   if (item.errors.length) return { ok: false, errors: item.errors };
   const baseDigest = manifestReadDigest(manifest);
   const pending = item.proposalDigest ? { store: deps.proposals, digest: item.proposalDigest, removeOnSuccess: true } : undefined;
@@ -117,18 +120,16 @@ export async function applyWorkshopItem(deps: WorkshopDeps, manifest: SquadManif
     ...(baseDigest ? { baseDigest } : {}),
   });
   if (!applied.ok) return applied;
-  if (item.source === "proposal") {
-    const verified = (!item.sourceRevision || applied.saved) &&
-      (applied.pendingRemoved === true || (applied.pendingRemoved === undefined && await removeProposal(deps, manifest.id, item, applied.saved).catch(() => false)));
-    // A newer ordinary proposal is a separate submission. It must remain available for review.
-    const replaced = !verified && !item.sourceRevision && (await deps.proposals.list(manifest.id))
-      .some(entry => entry.workflow.id === item.workflowId && proposalDigest(entry) !== item.proposalDigest);
-    if (!verified && !replaced) {
-      deps.onMutated?.(manifest.id);
-      return { ok: false, errors: [item.sourceRevision
-        ? "The workflow was written but the graded proposal could not be verified. Refresh the Workshop."
-        : "The workflow was written but removal of the pending proposal could not be verified. Refresh the Workshop."] };
-    }
+  const verified = (!item.sourceRevision || applied.saved) &&
+    (applied.pendingRemoved === true || (applied.pendingRemoved === undefined && await removeProposal(deps, manifest.id, item, applied.saved).catch(() => false)));
+  // A newer ordinary proposal is a separate submission. It must remain available for review.
+  const replaced = !verified && !item.sourceRevision && (await deps.proposals.list(manifest.id))
+    .some(entry => entry.workflow.id === item.workflowId && proposalDigest(entry) !== item.proposalDigest);
+  if (!verified && !replaced) {
+    deps.onMutated?.(manifest.id);
+    return { ok: false, errors: [item.sourceRevision
+      ? "The workflow was written but the graded proposal could not be verified. Refresh the Workshop."
+      : "The workflow was written but removal of the pending proposal could not be verified. Refresh the Workshop."] };
   }
   deps.onMutated?.(manifest.id);
   return { ok: true, item };

@@ -3,21 +3,40 @@ import { describe, expect, it, vi } from "vitest";
 
 import { workshopMarkup } from "../../../src/control-ui/data/views/workshop-view.js";
 import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
-import type { WorkshopItem } from "../../../src/workshop/workshop-items.js";
+import type { WorkshopItem, WorkshopProposalItem, WorkshopSuggestionItem } from "../../../src/workshop/workshop-items.js";
 import { loadTab, tabFn } from "../../helpers/tab-script.js";
 
-const item = (over: Partial<WorkshopItem> = {}): WorkshopItem => ({
-  id: "sent-back-step:ship:build",
-  source: "suggestion",
-  kind: "sent-back-step",
-  title: "Ship a change: add a review after build",
-  why: ["Step build was sent back 2 times across 2 runs."],
-  evidence: ["c1", "c2"],
+const proposal = (over: Partial<WorkshopProposalItem> = {}): WorkshopProposalItem => ({
+  id: "proposal:ship",
+  source: "proposal",
+  kind: "proposal",
+  title: "Ship a change",
+  why: ["Add a review step."],
+  evidence: [],
   workflowId: "ship",
   replaces: true,
+  submittedBy: "quill",
+  submittedAt: "2026-12-23T10:05:09.000Z",
   errors: [],
   workflow: { id: "ship", steps: [{ id: "build", title: "Build", runner: "brick" }] } as never,
   diff: ["--- workflow ship in the squad", "+++ workflow ship in this item", "@@ -4,3 +4,4 @@", '       "id": "build",', '-      "runner": "brick"', '+      "runner": "<quill>"'],
+  digest: "0123456789abcdef",
+  ...over,
+});
+
+const signal = (over: Partial<WorkshopSuggestionItem> = {}): WorkshopSuggestionItem => ({
+  id: "sent-back-step:ship:build",
+  source: "suggestion",
+  kind: "sent-back-step",
+  title: "Ship a change: step build sent back 2 times",
+  why: ["Step build (brick) was sent back 2 times across 2 runs."],
+  evidence: ["c1", "c2"],
+  targetWorkflowId: "ship",
+  draftInstruction: 'Revise "ship" after step "build".',
+  workflowId: "ship",
+  replaces: true,
+  errors: [],
+  diff: [],
   digest: "0123456789abcdef",
   ...over,
 });
@@ -54,7 +73,7 @@ describe("squad suggestions in the Workshop view", () => {
   });
 
   it("shows an idle member with the button that opens it, after the workflow items", () => {
-    const html = workshopMarkup([item()], [], "propose", [idle]);
+    const html = workshopMarkup([signal()], [], "propose", [idle]);
     expect(html).toContain("<b>2</b> items to review");
     expect(html).toContain('<span class="ws-kind">Idle member</span><h2>quill has not run in 20 days</h2>');
     expect(html).toContain('<button type="button" class="btn" data-goto="/node=quill">Open quill</button>');
@@ -70,26 +89,59 @@ describe("squad suggestions in the Workshop view", () => {
 });
 
 describe("the Workshop view's markup", () => {
-  it("shows an item with its reason, what it rests on, its diff and both buttons", () => {
-    const html = workshopMarkup([item()], [], "propose");
+  it("renders a mechanical signal with evidence, Ask coordinator to draft, and Discard (no Apply or fake diff)", () => {
+    const html = workshopMarkup([signal()], [], "propose");
     expect(html).toContain('<section class="panel ws-item" data-ws-item="sent-back-step:ship:build">');
-    expect(html).toContain('<span class="ws-kind">Sent back</span><h2>Ship a change: add a review after build</h2>');
-    expect(html).toContain('<p class="dim ws-meta">workflow ship · 1 step · changes a workflow the squad has</p>');
-    expect(html).toContain('<ul class="ws-why"><li>Step build was sent back 2 times across 2 runs.</li></ul>');
+    expect(html).toContain('<span class="ws-kind">Sent back</span><h2>Ship a change: step build sent back 2 times</h2>');
+    expect(html).toContain('<p class="dim ws-meta">updates workflow ship</p>');
+    expect(html).toContain('<ul class="ws-why"><li>Step build (brick) was sent back 2 times across 2 runs.</li></ul>');
     expect(html).toContain('<p class="dim ws-evidence">Rests on: c1, c2</p>');
+    expect(html).toMatch(/<button type="button" class="btn" data-ws-draft="sent-back-step:ship:build" data-ws-digest="[a-f0-9]{16}">Ask coordinator to draft<\/button>/);
+    expect(html).toContain('<button type="button" class="btn danger" data-ws-discard="sent-back-step:ship:build">Discard</button>');
+    expect(html).not.toContain("data-ws-apply");
+    expect(html).not.toContain("ws-diff");
+    expect(html).not.toContain("ws-same");
+    expect(html).toContain('<p class="ws-count"><b>1</b> item to review</p>');
+  });
+
+  it("renders temporary-path and new-project signals cleanly", () => {
+    const tmpHtml = workshopMarkup([
+      signal({ id: "workflow-tmp-path:ship", kind: "workflow-tmp-path", title: "Ship: replace temporary paths" }),
+    ], [], "propose");
+    expect(tmpHtml).toContain('<span class="ws-kind">Temporary paths</span>');
+
+    const newHtml = workshopMarkup([
+      signal({
+        id: "project-check-new:app",
+        kind: "project-check",
+        title: "App: draft a workflow",
+        targetWorkflowId: undefined,
+        project: "app",
+        workflowId: "",
+        replaces: false,
+      }),
+    ], [], "propose");
+    expect(newHtml).toContain('<span class="ws-kind">Project check</span>');
+    expect(newHtml).toContain('<p class="dim ws-meta">new workflow brief · project app</p>');
+  });
+
+  it("shows a pending proposal with its diff, step cards, Apply and Discard buttons", () => {
+    const html = workshopMarkup([proposal()], [], "propose");
+    expect(html).toContain('<section class="panel ws-item" data-ws-item="proposal:ship">');
+    expect(html).toContain('<span class="ws-kind">Proposal</span><h2>Ship a change</h2>');
+    expect(html).toContain("workflow ship · 1 step · changes a workflow the squad has · proposed by quill on 2026-12-23 10:05 UTC");
     expect(html).toContain('<pre class="ws-diff" tabindex="0" aria-label="Changes to workflow ship">');
     expect(html).toContain('<span class="ws-l ws-file">--- workflow ship in the squad</span><span class="ws-l ws-file">+++ workflow ship in this item</span><span class="ws-l ws-hunk">@@ -4,3 +4,4 @@</span>');
     expect(html).toContain('<span class="ws-l ws-same">       &quot;id&quot;: &quot;build&quot;,</span>');
     expect(html).toContain('<span class="ws-l ws-del">-      &quot;runner&quot;: &quot;brick&quot;</span>');
     expect(html).toContain('<span class="ws-l ws-add">+      &quot;runner&quot;: &quot;&lt;quill&gt;&quot;</span>');
-    expect(html).toContain('<button type="button" class="btn" data-ws-apply="sent-back-step:ship:build" data-ws-digest="0123456789abcdef">Apply</button>');
-    expect(html).toContain('<button type="button" class="btn danger" data-ws-discard="sent-back-step:ship:build" data-ws-digest="0123456789abcdef">Discard</button>');
-    expect(html).toContain('<p class="ws-count"><b>1</b> item to review</p>');
+    expect(html).toContain('<button type="button" class="btn" data-ws-apply="proposal:ship" data-ws-digest="0123456789abcdef">Apply</button>');
+    expect(html).toContain('<button type="button" class="btn danger" data-ws-discard="proposal:ship" data-ws-digest="0123456789abcdef">Discard</button>');
   });
 
   it("names who proposed a proposal and when, and says a new workflow is new", () => {
     const html = workshopMarkup(
-      [item({ id: "proposal:notes-pass", source: "proposal", kind: "proposal", title: "Notes pass", workflowId: "notes-pass", replaces: false, submittedBy: "quill", submittedAt: "2026-12-23T10:05:09.000Z", evidence: [] })],
+      [proposal({ id: "proposal:notes-pass", title: "Notes pass", workflowId: "notes-pass", replaces: false, submittedBy: "quill", submittedAt: "2026-12-23T10:05:09.000Z" })],
       [],
       "propose",
     );
@@ -99,24 +151,18 @@ describe("the Workshop view's markup", () => {
     expect(html).not.toContain("Rests on:");
   });
 
-  it("allows a pending approval to finish but disables Apply for invalid items and unchanged suggestions", () => {
-    const broken = workshopMarkup([item({ errors: ['step draft: runner "ghost" is not a member'] })], [], "propose");
+  it("disables Apply for invalid proposals and allows a saved pending proposal to finish", () => {
+    const broken = workshopMarkup([proposal({ errors: ['step draft: runner "ghost" is not a member'] })], [], "propose");
     expect(broken).toContain('<ul class="errs ws-errors"><li>step draft: runner &quot;ghost&quot; is not a member</li></ul>');
     expect(broken).not.toContain("data-ws-apply");
     expect(broken).toContain("data-ws-discard");
-    const same = workshopMarkup([item({ diff: [] })], [], "propose");
-    expect(same).toContain('<p class="dim ws-same">The same as the workflow the squad has now.</p>');
-    expect(same).not.toContain("data-ws-apply");
-    expect(same).not.toContain("ws-diff");
-  });
-
-  it("lets a saved but still pending proposal finish after an interrupted approval", () => {
-    const saved = workshopMarkup([item({ source: "proposal", kind: "proposal", id: "proposal:ship", diff: [] })], [], "propose");
+    const saved = workshopMarkup([proposal({ diff: [] })], [], "propose");
+    expect(saved).toContain('<p class="dim ws-same">The same as the workflow the squad has now.</p>');
     expect(saved).toContain('data-ws-apply="proposal:ship"');
   });
 
   it("escapes agent-written text", () => {
-    const html = workshopMarkup([item({ id: 'x"><script>', title: "<b>bold</b>", why: ["<img src=x>"], evidence: ["<i>"] })], ["<u>note</u>"], "propose");
+    const html = workshopMarkup([signal({ id: 'x"><script>', title: "<b>bold</b>", why: ["<img src=x>"], evidence: ["<i>"] })], ["<u>note</u>"], "propose");
     expect(html).not.toMatch(/<script>|<b>bold|<img|<i>|<u>/);
     expect(html).toContain("&lt;b&gt;bold&lt;/b&gt;");
     expect(html).toContain('<p class="dim ws-note">&lt;u&gt;note&lt;/u&gt;</p>');
@@ -129,7 +175,7 @@ describe("the Workshop view's markup", () => {
     expect(empty).toContain('<p class="dim ws-empty">Nothing to review.');
     expect(empty).not.toContain("ws-count");
     expect(workshopMarkup([], [], "auto")).toContain("Mode: auto. Workflows save automatically. Approval removals and suggestions wait here.");
-    expect(workshopMarkup([item(), item({ id: "b" })], [], "auto")).toContain("<b>2</b> items to review");
+    expect(workshopMarkup([signal(), signal({ id: "b" })], [], "auto")).toContain("<b>2</b> items to review");
   });
 });
 

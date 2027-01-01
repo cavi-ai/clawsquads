@@ -57,6 +57,26 @@ describe("Lobster checkpoints", () => {
     expect(await fs.readFile(file, "utf8")).toBe("{");
   });
 
+  it("does not block editing or starting a workflow when an unrelated workflow has an open checkpoint", async () => {
+    const { manifest, workflow } = await setup();
+    const other = { id: "other", steps: [{ id: "draft", runner: "writer", title: "Draft copy" }] };
+    manifest.workflows!.push(other);
+    const stateDir = squadLobsterStateDir(manifest.id);
+    const cpDir = path.join(stateDir, "checkpoints");
+    await fs.mkdir(cpDir, { recursive: true });
+    await fs.writeFile(path.join(cpDir, "other-paused.json"), JSON.stringify({
+      squadId: manifest.id, workflowId: "other", revision: "rev-other", resumeToken: "tok-other",
+    }));
+    await fs.writeFile(path.join(cpDir, "other-no-squad.json"), JSON.stringify({
+      workflowId: "other", revision: "rev-other-2", resumeToken: "tok-other-2",
+    }));
+    const run = async () => ({ code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" });
+    const nextManifest = { ...manifest, workflows: [other] };
+    await expect(guardWorkflowEdit(manifest, nextManifest, { listCards: async () => ({ ok: true, value: [] }) }))
+      .resolves.toBeUndefined();
+    expect(await runDirectWorkflow({ manifest, workflow, run })).toMatchObject({ ok: true });
+  });
+
   it("releases the active marker only after its owner has exited", async () => {
     const { manifest, workflow } = await setup();
     const file = activeLobsterMarkerPath(squadLobsterStateDir(manifest.id), workflow.id);

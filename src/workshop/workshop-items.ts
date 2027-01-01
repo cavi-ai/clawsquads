@@ -1,5 +1,5 @@
-// The Workshop's list for one squad: workflow suggestions and pending workflow proposals as one kind
-// of item, each with its reason and a diff against the live workflow of the same id.
+// The Workshop's list for one squad: pending workflow proposals (with live diffs) and
+// mechanical workflow signals (to be drafted by the coordinator LLM before applying).
 import { createHash } from "node:crypto";
 
 import { listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
@@ -10,29 +10,46 @@ import type { SuggestionKind, WorkflowSuggestion } from "./suggest.js";
 
 export const PROPOSAL_ITEM_PREFIX = "proposal:";
 
-export type WorkshopItem = {
-  /** A suggestion's own id, or `proposal:<workflow id>` for a pending proposal. */
+type WorkshopItemBase = {
+  /** A signal's own id, or `proposal:<workflow id>` for a pending proposal. */
   id: string;
-  source: "suggestion" | "proposal";
-  kind: SuggestionKind | "proposal";
   title: string;
   why: string[];
   evidence: string[];
   workflowId: string;
-  /** True when the squad has a workflow with this id, which applying replaces. */
+  /** True when the squad has a workflow with this id, which applying/refining updates. */
   replaces: boolean;
   submittedBy?: string;
   submittedAt?: string;
   proposalDigest?: string;
   sourceRevision?: string;
-  /** Why it cannot be applied to the squad as it is now; empty when it can. */
+  /** Why a proposal cannot be applied to the squad as it is now; empty for signals or valid proposals. */
   errors: string[];
-  workflow: SquadWorkflow;
-  /** Unified diff from the live workflow (nothing, when new) to this one; empty when they are the same. */
+  /** Unified diff from the live workflow to a proposal; empty for signals or unchanged proposals. */
   diff: string[];
-  /** Identifies the proposed workflow and the saved workflow shown in the diff. */
+  /** Identifies the proposed workflow or signal snapshot. */
   digest: string;
 };
+
+export type WorkshopProposalItem = WorkshopItemBase & {
+  source: "proposal";
+  kind: "proposal";
+  workflow: SquadWorkflow;
+  targetWorkflowId?: undefined;
+  project?: undefined;
+  draftInstruction?: undefined;
+};
+
+export type WorkshopSuggestionItem = WorkshopItemBase & {
+  source: "suggestion";
+  kind: SuggestionKind;
+  targetWorkflowId?: string;
+  project?: string;
+  draftInstruction: string;
+  workflow?: undefined;
+};
+
+export type WorkshopItem = WorkshopProposalItem | WorkshopSuggestionItem;
 
 export type WorkshopSources = {
   hostConfig?: unknown;
@@ -44,7 +61,7 @@ export type WorkshopSources = {
 
 export const workflowText = (workflow: SquadWorkflow): string => `${JSON.stringify(workflow, null, 2)}\n`;
 
-type WorkflowFacts = Pick<WorkshopItem, "workflowId" | "replaces" | "errors" | "workflow" | "diff" | "digest">;
+type WorkflowFacts = Pick<WorkshopProposalItem, "workflowId" | "replaces" | "errors" | "workflow" | "diff" | "digest">;
 
 function workflowFacts(manifest: SquadManifest, raw: SquadWorkflow, input: WorkshopSources, submission?: string): WorkflowFacts {
   const checked = validateWorkflowProposal(manifest, raw, input.hostConfig, input.registry);
@@ -65,7 +82,8 @@ function workflowFacts(manifest: SquadManifest, raw: SquadWorkflow, input: Works
   };
 }
 
-function suggestionItem(manifest: SquadManifest, suggestion: WorkflowSuggestion, input: WorkshopSources): WorkshopItem {
+function suggestionItem(suggestion: WorkflowSuggestion): WorkshopSuggestionItem {
+  const targetWorkflowId = suggestion.targetWorkflowId;
   return {
     id: suggestion.id,
     source: "suggestion",
@@ -73,11 +91,18 @@ function suggestionItem(manifest: SquadManifest, suggestion: WorkflowSuggestion,
     title: suggestion.title,
     why: suggestion.why,
     evidence: suggestion.evidence,
-    ...workflowFacts(manifest, suggestion.workflow, input),
+    ...(targetWorkflowId ? { targetWorkflowId } : {}),
+    ...(suggestion.project ? { project: suggestion.project } : {}),
+    draftInstruction: suggestion.draftInstruction,
+    workflowId: targetWorkflowId ?? "",
+    replaces: Boolean(targetWorkflowId),
+    errors: [],
+    diff: [],
+    digest: createHash("sha256").update(JSON.stringify(suggestion)).digest("hex").slice(0, 16),
   };
 }
 
-function proposalItem(manifest: SquadManifest, proposal: PendingWorkflowProposal, input: WorkshopSources): WorkshopItem {
+function proposalItem(manifest: SquadManifest, proposal: PendingWorkflowProposal, input: WorkshopSources): WorkshopProposalItem {
   const submission = proposalDigest(proposal);
   return {
     id: PROPOSAL_ITEM_PREFIX + proposal.workflow.id,
@@ -95,8 +120,7 @@ function proposalItem(manifest: SquadManifest, proposal: PendingWorkflowProposal
 }
 
 /**
- * Pending proposals in the order given, then the suggestions the operator has not discarded. A
- * suggestion for a workflow the squad already has, unchanged, is left out.
+ * Pending proposals in the order given, then the mechanical signals the operator has not discarded.
  */
 export function workshopItems(manifest: SquadManifest, input: WorkshopSources): WorkshopItem[] {
   const discarded = new Set(input.discarded ?? []);
@@ -104,7 +128,6 @@ export function workshopItems(manifest: SquadManifest, input: WorkshopSources): 
     ...input.proposals.map((proposal) => proposalItem(manifest, proposal, input)),
     ...input.suggestions
       .filter((suggestion) => !discarded.has(suggestion.id))
-      .map((suggestion) => suggestionItem(manifest, suggestion, input))
-      .filter((item) => !(item.replaces && item.diff.length === 0)),
+      .map((suggestion) => suggestionItem(suggestion)),
   ];
 }

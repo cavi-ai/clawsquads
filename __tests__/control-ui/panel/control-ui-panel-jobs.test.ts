@@ -406,14 +406,24 @@ describe("postJob and resume", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("keeps the reviewed proposal identity when reattaching to a refinement", async () => {
+  it.each([false, true])("keeps the reviewed proposal identity when reattaching to a refinement (repairPaths: %s)", async (repairPaths) => {
+    const workflow = workflowFixture();
     const api = load({ fetchJobs: [{
-      state: "done", args: { pendingId: "plan", proposalId: "original" }, result: { proposal: { id: "plan" } },
+      state: "done", args: { workflow, pendingId: workflow.id, proposalId: "original", repairPaths }, result: { proposal: workflow },
     }] });
+    Object.assign(api.SNAPSHOT, workflowSnapshot([]));
     api.state.jobRef = "job-f.workflow-refine";
     await api.resumeJob();
-    expect(api.state.workflowPendingId).toBe("plan");
+    expect(api.state.workflowPendingId).toBe(workflow.id);
     expect(api.state.workflowPendingRevision).toBe("original");
+    const post = vi.fn().mockResolvedValue({ ok: false });
+    const editor = loadWorkflowHelpers(api.SNAPSHOT, api.state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument());
+    await editor.approveWorkflowProposal();
+    expect(post).toHaveBeenCalledWith("/plugins/clawsquads/panel/manifest", expect.objectContaining({
+      approvedWorkflow: workflow.id,
+      approvedProposalId: "original",
+      ...(repairPaths ? { pathRepairSource: workflow } : {}),
+    }), "drawer");
   });
 
   it("Teach posts as a job and a reloaded page re-attaches to it, clears teachBusy and toasts", async () => {

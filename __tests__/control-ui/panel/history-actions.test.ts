@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
 import { listManifestHistory, manifestDigest } from "../../../src/manifest/squad-history.js";
-import { SKILL_ITEM, SKILL_WORKFLOW, workshopFixture, workshopPanelDeps } from "../../helpers/workshop-fixture.js";
+import { findWorkshopItem } from "../../../src/workshop/workshop.js";
+import { notesPass, workshopFixture, workshopPanelDeps } from "../../helpers/workshop-fixture.js";
 
 const STALE = "this squad changed after this page read it. The page now shows the squad as it is.";
 
@@ -14,15 +15,21 @@ afterEach(async () => {
 
 async function setup() {
   const fixture = await workshopFixture(roots);
-  return { ...fixture, panelDeps: workshopPanelDeps(fixture), held: async () => manifestDigest(await fixture.text()) };
+  const manifest = fixture.manifest();
+  await fixture.proposals.put(manifest.id, notesPass, "quill");
+  const proposal = await findWorkshopItem(fixture.deps, manifest, `proposal:${notesPass.id}`);
+  if (!proposal.ok) throw new Error(proposal.errors.join("; "));
+  const panelDeps = workshopPanelDeps(fixture);
+  const apply = () => runPanelAction(panelDeps, "workshop-item-apply", { id: proposal.item.id, digest: proposal.item.digest });
+  return { ...fixture, panelDeps, apply, held: async () => manifestDigest(await fixture.text()) };
 }
 
 describe("runPanelAction: undo, restore and the squad's version", () => {
   it("manifest-undo after a workflow apply removes that workflow", async () => {
-    const { panelDeps, workflowIds, text, manifestPath, held } = await setup();
+    const { panelDeps, apply, workflowIds, text, manifestPath, held } = await setup();
     const before = await text();
-    expect((await runPanelAction(panelDeps, "workshop-item-apply", { id: SKILL_ITEM })).ok).toBe(true);
-    expect(await workflowIds()).toEqual([SKILL_WORKFLOW]);
+    expect((await apply()).ok).toBe(true);
+    expect(await workflowIds()).toEqual([notesPass.id]);
 
     expect(await runPanelAction(panelDeps, "manifest-undo", { baseDigest: await held() })).toEqual({ ok: true, restored: 1, rev: 3 });
     expect(await workflowIds()).toEqual([]);
@@ -33,13 +40,13 @@ describe("runPanelAction: undo, restore and the squad's version", () => {
   });
 
   it("manifest-bump raises the version and manifest-restore brings a kept revision back", async () => {
-    const { panelDeps, workflowIds, text, manifestPath, held } = await setup();
-    await runPanelAction(panelDeps, "workshop-item-apply", { id: SKILL_ITEM });
+    const { panelDeps, apply, workflowIds, text, manifestPath, held } = await setup();
+    expect((await apply()).ok).toBe(true);
     const applied = await text();
 
     expect(await runPanelAction(panelDeps, "manifest-bump", { part: "minor", baseDigest: await held() })).toEqual({ ok: true, from: "0.1.0", to: "0.2.0", rev: 3 });
     expect((JSON.parse(await text()) as { version: string }).version).toBe("0.2.0");
-    expect(await workflowIds()).toEqual([SKILL_WORKFLOW]);
+    expect(await workflowIds()).toEqual([notesPass.id]);
     expect((await listManifestHistory(manifestPath)).current).toMatchObject({ rev: 3, actor: "tab", summary: "version 0.1.0 to 0.2.0" });
 
     expect(await runPanelAction(panelDeps, "manifest-restore", { rev: 2, baseDigest: await held() })).toEqual({ ok: true, restored: 2, rev: 4 });
@@ -48,9 +55,9 @@ describe("runPanelAction: undo, restore and the squad's version", () => {
   });
 
   it("refuses a restore and a raise made from an older read and leaves the manifest as it is", async () => {
-    const { panelDeps, text, held } = await setup();
+    const { panelDeps, apply, text, held } = await setup();
     const older = await held();
-    await runPanelAction(panelDeps, "workshop-item-apply", { id: SKILL_ITEM });
+    expect((await apply()).ok).toBe(true);
     const applied = await text();
 
     expect(await runPanelAction(panelDeps, "manifest-restore", { rev: 1, baseDigest: older })).toEqual({ ok: false, errors: [`Not restored: ${STALE}`] });

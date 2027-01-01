@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
-import type { planWorkflowPathRepair } from "../tab-rules/workflow-path-repair.js";
-import { isTemporaryPath } from "./durable-paths.js";
+import { isTemporaryPath, sharedWorkflowRoots, type planWorkflowPathRepair } from "../tab-rules/workflow-path-repair.js";
+import { transferNames } from "./artifact-names.js";
 import { resolveWorkflowDir, resolveWorkflowsRoot, WORKFLOW_SUBDIRS } from "./workflow-dirs.js";
 
 type Scaffold = ReadonlyMap<string, Scaffold>;
@@ -22,7 +22,7 @@ async function isEmptyScaffold(dir: string, scaffold: Scaffold): Promise<boolean
   }
 }
 
-async function folderRepairError(before: SquadManifest, after: SquadManifest): Promise<string | undefined> {
+export async function workflowPathMoveError(before: SquadManifest, after: SquadManifest): Promise<string | undefined> {
   const message = (from: string, to: string) => `Workflow path repair needs the files moved from "${from}" to "${to}", or a durable folder selected.`;
   if (before.workflowsDir && isTemporaryPath(before.workflowsDir)) {
     const from = resolveWorkflowsRoot(before);
@@ -40,19 +40,53 @@ async function folderRepairError(before: SquadManifest, after: SquadManifest): P
   }
 }
 
+async function staticFileError(target: string, directory: boolean): Promise<string | undefined> {
+  const stat = await fs.stat(target).catch(() => undefined);
+  if (!stat?.isDirectory() && (directory || !stat?.isFile())) {
+    return `Workflow path repair needs "${target}". Move the referenced file or folder there before retrying.`;
+  }
+}
+
+export async function workflowPathEditError(before: SquadManifest, after: SquadManifest): Promise<string | undefined> {
+  const folderError = await workflowPathMoveError(before, after);
+  if (folderError) return folderError;
+  const roots = sharedWorkflowRoots(before);
+  const previous = new Map(before.workflows?.map((workflow) => [workflow.id, workflow]));
+  for (const workflow of after.workflows ?? []) {
+    const original = previous.get(workflow.id);
+    if (!original) continue;
+    const dir = resolveWorkflowDir(after, workflow);
+    const inputs = new Map(original.steps.map((step) => [step.id, step.inputs ?? []]));
+    const outputs = new Map(workflow.steps.map((step) => [step.id, transferNames(after, step.outputs)]));
+    for (const step of workflow.steps) {
+      const oldInputs = inputs.get(step.id);
+      if (!oldInputs?.some((file) => isTemporaryPath(file, roots) && !step.inputs?.includes(file))) continue;
+      const produced = new Set(step.needs?.flatMap((id) => outputs.get(id) ?? []));
+      for (const file of step.inputs ?? []) {
+        if (oldInputs.includes(file) || isTemporaryPath(file, sharedWorkflowRoots(after))) continue;
+        if (transferNames(after, [file]).some((name) => produced.has(name))) continue;
+        const mount = after.sharedMount.replace(/\/$/, "") + "/";
+        const target = after.sandbox.enabled && file.startsWith(mount)
+          ? path.resolve(after.sharedDir, file.slice(mount.length))
+          : path.resolve(dir, file);
+        const error = await staticFileError(target, file.endsWith("/"));
+        if (error) return error;
+      }
+    }
+  }
+}
+
 export async function workflowPathRepairError(
   saved: SquadManifest, submitted: SquadManifest, repair: ReturnType<typeof planWorkflowPathRepair>,
 ): Promise<string | undefined> {
   if (!repair.rewrites) return "No temporary workflow paths were found.";
-  const folderError = await folderRepairError(submitted, repair.manifest) ?? await folderRepairError(saved, repair.manifest);
+  const folderError = await workflowPathMoveError(submitted, repair.manifest) ?? await workflowPathMoveError(saved, repair.manifest);
   if (folderError) return folderError;
   for (const workflow of repair.manifest.workflows ?? []) {
     for (const file of repair.staticFiles.get(workflow.id) ?? []) {
       const target = path.join(resolveWorkflowDir(repair.manifest, workflow), file);
-      const stat = await fs.stat(target).catch(() => undefined);
-      if (!stat?.isDirectory() && (file.endsWith("/") || !stat?.isFile())) {
-        return `Workflow path repair needs "${target}". Move the referenced file or folder there before retrying.`;
-      }
+      const error = await staticFileError(target, file.endsWith("/"));
+      if (error) return error;
     }
   }
 }

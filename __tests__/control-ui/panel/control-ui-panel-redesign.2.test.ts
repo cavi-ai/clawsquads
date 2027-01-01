@@ -280,7 +280,7 @@ describe("LIBRARY setup", () => {
       async () => ({ ok: true }),
     );
     const html = api.libraryHeaderMarkup(null);
-    expect(api.libraryStoreLine()).toBe("Dev library · 2 members");
+    expect(api.libraryStoreLine()).toBe("Dev library · 2 standing agents");
     expect(html).not.toContain("Dev library");
     expect(html).toContain("Not in the library yet: JUNO");
     expect(html).not.toContain("Where the squad's memory lives");

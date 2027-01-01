@@ -5,16 +5,22 @@ import { actionBody } from "../forms/02-form-for-host-agent.js";
 import { displayNameOf } from "./03-card-actions.js";
 import { kebab } from "../drawers/04-create-draft.js";
 import { hostScanProposals, scanCandidates } from "../squad/06-render-ephemeral-facts.js";
-import { newWorkflowId, resetWorkflowDraft } from "../workflows/07b-render-workflow-proposal-review.js";
+import { applyProposedWorkflowDraft, resetWorkflowDraft } from "../workflows/07b-render-workflow-proposal-review.js";
 import { workflowStartEntry, workflowStartResult } from "../workflows/07c-workflow-width-for-chars.js";
 import { beginWorkflowGradeJob, finishWorkflowGradeJob } from "../workflows/08-render-workflow-card.js";
 import { skinDraftFromFields } from "../squad/08b-team-check-model.js";
-import { setErrors } from "../forms/09-field-markup.js";
+import { clearErrors, setErrors } from "../forms/09-field-markup.js";
 import { JOB_LABELS, PROG, currentForm, finishJobRef, jobNotice, jobOutcome, post, toast, waitJob } from "./11-read-form.js";
 import { confirmDanger } from "./11c-danger-confirm.js";
 import { poll, render } from "../drawers/12-first-drawer-control.js";
 import { go } from "./13b-on-browse-click.js";
 import { ensureWorkshop } from "../views/16-workshop.js";
+function openResumedWorkflowProposal(outcome) {
+  applyProposedWorkflowDraft(outcome.proposal, { sourceRevision: outcome.sourceRevision });
+  state.workflowSessionKey = outcome.sessionKey || "";
+  clearErrors();
+  go("#workflows/add=workflow");
+}
 /** After a frame reload the hash still names the running job: re-attach, wait, and land its result
  * where the synchronous reply would have. */
 export async function resumeJob() {
@@ -23,11 +29,11 @@ export async function resumeJob() {
   if (dot < 1 || SNAPSHOT.configured === false) return;
   var id = ref.slice(0, dot);
   var action = ref.slice(dot + 1);
-  var workshop = action === "workshop-item-apply" || action === "workshop-item-discard";
+  var workshop = action === "workshop-item-apply" || action === "workshop-item-discard" || action === "workshop-item-draft";
   var squad = SNAPSHOT.squad?.id;
   var scanGenerationKey = action === "scan-propose" ? "scanAskGen" : action === "scan-ephemerals" ? "discoverGen" : "";
   var scanGeneration = state[scanGenerationKey];
-  var design = action === "workflow-propose" || action === "workflow-refine";
+  var design = action === "workflow-propose" || action === "workflow-refine" || action === "workflow-repair-paths";
   var running = action === "workflow-start" || action === "workflow-approve";
   var grading = action === "workflow-grade" || action === "grade-suggestion";
   var reviewing = action === "review-run";
@@ -125,6 +131,7 @@ export async function resumeJob() {
     state.workflowSourceRevision = args.sourceRevision || null;
     state.workflowPendingId = args.pendingId || null;
     state.workflowPendingRevision = args.proposalId || null;
+    state.workflowPathRepairSource = args.pathRepairSource || null;
     state.workflowFocusStep = args.stepId || "";
     state.workflowRefineDrafts = Object.create(null);
     state.workflowRefineDrafts[args.stepId || "__all__"] = args.instruction || "";
@@ -136,6 +143,10 @@ export async function resumeJob() {
   var outcome = jobOutcome(job, workshop ? "workshop" : running || grading ? "work" : "drawer", design || running);
   jobNotice(action, outcome);
   if (workshop) {
+    if (action === "workshop-item-draft" && outcome.ok && outcome.proposal) {
+      openResumedWorkflowProposal(outcome);
+      return;
+    }
     if (outcome.ok) ensureWorkshop(false, true);
     render();
     return;
@@ -151,17 +162,27 @@ export async function resumeJob() {
   }
   if (!outcome.ok) return;
   if (action === "workflow-propose" && outcome.proposal) {
-    outcome.proposal.id = newWorkflowId(outcome.proposal.id);
     delete outcome.proposal.project;
     if (args.project) outcome.proposal.project = args.project;
-    state.workflowProposal = outcome.proposal;
+    applyProposedWorkflowDraft(outcome.proposal, {
+      project: args.project,
+      targetWorkflowId: args.targetWorkflowId,
+      sourceRevision: outcome.sourceRevision,
+    });
     state.workflowSessionKey = outcome.sessionKey || "";
     toast("Workflow proposal is ready to review.", "ok", { label: "Review", run: function () { go(state.view + "/add=workflow"); } });
+  } else if (action === "workflow-repair-paths" && outcome.proposal) {
+    if (outcome.remainingWorkflowIds && outcome.remainingWorkflowIds.length) {
+      toast("Prepared path repair for " + (outcome.proposal.name || outcome.proposal.id) + ". " + outcome.remainingWorkflowIds.length + " more workflow(s) still need repair.", "ok");
+    }
+    openResumedWorkflowProposal(outcome);
+    return;
   } else if (action === "workflow-refine" && outcome.proposal) {
     state.workflowEditing = args.editing === true;
     state.workflowSourceRevision = args.sourceRevision || null;
     state.workflowPendingId = args.pendingId || null;
     state.workflowPendingRevision = args.proposalId || null;
+    state.workflowPathRepairSource = args.pathRepairSource || (args.repairPaths ? args.workflow : null);
     state.workflowProposal = outcome.proposal;
     state.workflowSessionKey = outcome.sessionKey || "";
     state.workflowFocusStep = outcome.stepId || "";

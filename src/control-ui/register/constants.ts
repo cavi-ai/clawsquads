@@ -9,8 +9,8 @@ export const PANEL_ACTION_PATH = "/plugins/clawsquads/panel/action";
 
 /** Panel actions that can run as jobs: with `async: true` in the body the route answers `{ jobId }` and the page polls `?job=<id>`; without it they answer in the same request, as before. */
 export const ASYNC_PANEL_ACTIONS: ReadonlySet<string> = new Set([
-  "workflow-propose", "workflow-refine", "scan-propose", "workflow-start", "workflow-approve", "workflow-grade",
-  "grade-suggestion", "workshop-teach", "workshop-item-apply", "workshop-item-discard",
+  "workflow-propose", "workflow-refine", "workflow-repair-paths", "scan-propose", "workflow-start", "workflow-approve", "workflow-grade",
+  "grade-suggestion", "workshop-teach", "workshop-item-apply", "workshop-item-draft", "workshop-item-discard",
   "squad-up", "squad-proposal-approve", "workflow-engine-run", "workflow-engine-resume", "review-run",
 ]);
 

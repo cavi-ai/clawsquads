@@ -198,7 +198,7 @@ export function formatLibraryPlan(plan: LibraryPlan): string[] {
   const lines = [
     plan.mode === "team"
       ? `library for ${plan.squadId}: one shared store "${plan.storeKey}" for ${plan.members.join(", ")}`
-      : `library for ${plan.squadId}: each member keeps its own isolated store (${plan.members.join(", ")})`,
+      : `library for ${plan.squadId}: each standing agent keeps its own isolated store (${plan.members.join(", ")}; ephemerals excluded)`,
   ];
   for (const change of plan.changes) {
     lines.push(`  set ${change.path}: ${JSON.stringify(change.before) ?? "(unset)"} -> ${JSON.stringify(change.after)}`);

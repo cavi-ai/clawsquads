@@ -4,11 +4,14 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { runPanelAction, type PanelActionDeps } from "../../../src/control-ui/panel/panel-actions.js";
+import { runWorkshopDraft } from "../../../src/actions/workshop-draft-action.js";
 import { openLedger, type Ledger } from "../../../src/ledger/store.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult } from "../../../src/runners/claws-add-runner.js";
-import { workflowCardKey } from "../../../src/workflow/workflow-run.js";
+import { createWorkflowProposalStore } from "../../../src/workflow/workflow-proposals.js";
+import { workflowCardKey, workflowRevision } from "../../../src/workflow/workflow-run.js";
 import type { WorkflowSuggestion } from "../../../src/workshop/suggest.js";
+import { createWorkshopStore } from "../../../src/workshop/workshop-store.js";
 
 function manifest(): SquadManifest {
   const result = parseSquadManifest({
@@ -51,10 +54,11 @@ const roots: string[] = [];
 afterEach(async () => {
   while (roots.length) await fs.rm(roots.pop()!, { recursive: true, force: true });
 });
+
 async function ledgerWithTwoSendBacks(): Promise<Ledger> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-suggest-"));
   roots.push(root);
-  const ledger = openLedger(path.join(root, "ledger.sqlite"));
+  const ledger = openLedger(":memory:");
   ledger.recordReviewOutcome({ cardId: "c1", squad: "squad-alpha", member: "member-two", decision: "sent-back", at: 1 });
   ledger.recordReviewOutcome({ cardId: "c2", squad: "squad-alpha", member: "member-two", decision: "sent-back", at: 2 });
   return ledger;
@@ -67,8 +71,10 @@ function deps(ledger: Ledger, answer: Answer): PanelActionDeps {
     throw new Error("not used by workshop-suggest");
   };
   const squad = manifest();
+  const run = vi.fn(async (args: string[]) => answer(args) ?? (args[0] === "skills" ? ok(JSON.stringify({ skills: [] })) : board));
+  const root = roots.at(-1)!;
   return {
-    run: vi.fn(async (args: string[]) => answer(args) ?? (args[0] === "skills" ? ok(JSON.stringify({ skills: [] })) : board)),
+    run,
     getManifest: () => squad,
     manifestPath: "/s/squad.json",
     identitySet: unused,
@@ -79,11 +85,15 @@ function deps(ledger: Ledger, answer: Answer): PanelActionDeps {
     writeNewFile: unused,
     getLiveCards: async () => [],
     ledger,
+    workshop: {
+      sources: { run, ledger },
+      proposals: createWorkflowProposalStore(path.join(root, "proposals")),
+      store: createWorkshopStore(path.join(root, "workshop")),
+      apply: unused,
+      actor: "tab",
+    },
   };
 }
-
-const skillsOf = (member: string, skills: unknown[]): Answer => (args) =>
-  args[0] === "skills" && args[3] === member ? ok(JSON.stringify({ skills })) : undefined;
 
 async function suggest(panelDeps: PanelActionDeps): Promise<{ suggestions: WorkflowSuggestion[]; notes: string[] }> {
   const result = await runPanelAction(panelDeps, "workshop-suggest", {});
@@ -92,34 +102,20 @@ async function suggest(panelDeps: PanelActionDeps): Promise<{ suggestions: Workf
 }
 
 describe("runPanelAction: workshop-suggest", () => {
-  it("builds suggestions from the host's skills, the board's cards and the ledger's reviews", async () => {
-    const panelDeps = deps(
-      await ledgerWithTwoSendBacks(),
-      skillsOf("member-three", [{ name: "code-review", eligible: true, source: "openclaw-workspace", bundled: false }]),
-    );
+  it("builds mechanical signals from the board's cards and the ledger's reviews without fabricating workflows", async () => {
+    const panelDeps = deps(await ledgerWithTwoSendBacks(), () => undefined);
     const { suggestions, notes } = await suggest(panelDeps);
     expect(notes).toEqual([]);
-    expect(suggestions[0]).toMatchObject({ id: "sent-back-step:ship:build", replaces: "ship", evidence: ["c1", "c2"] });
-    expect(suggestions[0]!.workflow.steps.map((step) => [step.id, step.runner])).toEqual([
-      ["build", "member-two"],
-      ["review-build", "member-three"],
-      ["release", "member-one"],
-    ]);
-    expect(suggestions.map((entry) => entry.id)).toContain("skill-slot:plan-build-review");
-    expect(panelDeps.run).toHaveBeenCalledWith(["skills", "list", "--agent", "member-three", "--json"]);
+    expect(suggestions).toHaveLength(1);
+    expect(suggestions[0]).toMatchObject({
+      id: "sent-back-step:ship:build",
+      kind: "sent-back-step",
+      targetWorkflowId: "ship",
+      evidence: ["c1", "c2"],
+    });
+    expect("workflow" in suggestions[0]!).toBe(false);
+    expect(suggestions[0]!.draftInstruction).toContain("member-three");
     expect(panelDeps.run).toHaveBeenCalledWith(["workboard", "list", "--board", "squad-alpha", "--json"]);
-  });
-
-  it("does not count a bundled skill or one the member cannot use", async () => {
-    const panelDeps = deps(
-      await ledgerWithTwoSendBacks(),
-      skillsOf("member-three", [
-        { name: "release-audit", eligible: true, bundled: true },
-        { name: "qa-notes", eligible: false, bundled: false },
-      ]),
-    );
-    const { suggestions } = await suggest(panelDeps);
-    expect(suggestions).toEqual([]);
   });
 
   it("names the sources it could not read and still answers", async () => {
@@ -137,20 +133,118 @@ describe("runPanelAction: workshop-suggest", () => {
     expect(notes[1]).toContain("unknown agent member-two");
   });
 
-  it("still returns skill suggestions when the board throws and a project folder is missing", async () => {
+  it("records missing project folder errors in notes alongside board errors", async () => {
     const panelDeps = deps(await ledgerWithTwoSendBacks(), (args) => {
       if (args[0] === "workboard") throw new Error("board transport closed");
-      return skillsOf("member-three", [{ name: "code-review", eligible: true, source: "openclaw-workspace", bundled: false }])(args);
+      return undefined;
     });
     const squad = manifest();
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-suggest-missing-"));
     roots.push(root);
     panelDeps.getManifest = () => ({ ...squad, projects: [{ id: "app", path: path.join(root, "missing") }] });
     const { suggestions, notes } = await suggest(panelDeps);
-    expect(suggestions.map((entry) => entry.id)).toContain("skill-slot:plan-build-review");
+    expect(suggestions).toEqual([]);
     expect(notes).toEqual([
       "board squad-alpha was not read: board transport closed",
       expect.stringContaining("project app was not fully read: ENOENT"),
     ]);
+  });
+});
+
+describe("runWorkshopDraft", () => {
+  it("routes a signal with targetWorkflowId to runWorkflowRefine preserving the workflow id", async () => {
+    const squad = manifest();
+    const refined = {
+      id: "ship",
+      steps: [
+        { id: "build", title: "Build the change", runner: "member-two", check: "Run checks before submitting" },
+        { id: "review-build", title: "Review build", runner: "member-three", needs: ["build"] },
+        { id: "release", title: "Release it", runner: "member-one", needs: ["review-build"] },
+      ],
+    };
+    const panelDeps = deps(await ledgerWithTwoSendBacks(), (args) => {
+      if (args[0] === "agent" && args.includes("--agent") && args.includes("member-one")) {
+        return ok(JSON.stringify({ result: { payloads: [{ text: JSON.stringify(refined) }] } }));
+      }
+      return undefined;
+    });
+    const res = await runWorkshopDraft(panelDeps, squad, { id: "sent-back-step:ship:build" });
+    expect(res).toMatchObject({
+      ok: true,
+      targetWorkflowId: "ship",
+      editing: true,
+      sourceRevision: workflowRevision(squad.workflows![0]!),
+      signalId: "sent-back-step:ship:build",
+      proposal: { id: "ship" },
+    });
+    const agentCall = (panelDeps.run as ReturnType<typeof vi.fn>).mock.calls
+      .map((call) => call[0] as string[])
+      .find((args) => args[0] === "agent");
+    expect(agentCall).toBeDefined();
+    expect(agentCall!.join(" ")).toContain('preserving "id": "ship"');
+  });
+
+  it("routes a signal without targetWorkflowId to runWorkflowPropose", async () => {
+    const squad = { ...manifest(), workflows: [] };
+    const adHocCards = [1, 2, 3].flatMap((n) => [
+      { id: `d-${n}`, title: "Draft memo", status: "done", agentId: "member-three", completedAt: n * 10 },
+      { id: `r-${n}`, title: "Publish memo", status: "done", agentId: "member-one", parents: [`d-${n}`], completedAt: n * 10 + 1 },
+    ]);
+    const proposed = {
+      id: "memo-flow",
+      name: "Memo flow",
+      steps: [
+        { id: "draft", title: "Draft memo", runner: "member-three" },
+        { id: "publish", title: "Publish memo", runner: "member-one", needs: ["draft"] },
+      ],
+    };
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-draft-new-"));
+    roots.push(root);
+    const ledger = openLedger(path.join(root, "ledger.sqlite"));
+    const panelDeps = deps(ledger, (args) => {
+      if (args[0] === "workboard") return ok(JSON.stringify({ cards: adHocCards }));
+      if (args[0] === "agent") return ok(JSON.stringify({ result: { payloads: [{ text: JSON.stringify(proposed) }] } }));
+      return undefined;
+    });
+    panelDeps.getManifest = () => squad;
+    const { suggestions } = await suggest(panelDeps);
+    expect(suggestions).toHaveLength(1);
+    const res = await runWorkshopDraft(panelDeps, squad, { id: suggestions[0]!.id });
+    expect(res).toMatchObject({
+      ok: true,
+      editing: false,
+      signalId: suggestions[0]!.id,
+      proposal: { id: "memo-flow" },
+    });
+    const agentCall = (panelDeps.run as ReturnType<typeof vi.fn>).mock.calls
+      .map((call) => call[0] as string[])
+      .find((args) => args[0] === "agent");
+    expect(agentCall).toBeDefined();
+    expect(agentCall!.join(" ")).toContain("Design a workflow");
+  });
+
+  it("refuses missing or unknown signal ids", async () => {
+    const panelDeps = deps(await ledgerWithTwoSendBacks(), () => undefined);
+    expect(await runWorkshopDraft(panelDeps, manifest(), {})).toEqual({
+      ok: false,
+      errors: ["workshop-item-draft needs id"],
+    });
+    expect(await runWorkshopDraft(panelDeps, manifest(), { id: "nope" })).toEqual({
+      ok: false,
+      errors: ['no Workshop item "nope" in squad squad-alpha'],
+    });
+  });
+
+  it("refuses a stale or discarded signal before calling the coordinator", async () => {
+    const panelDeps = deps(await ledgerWithTwoSendBacks(), () => undefined);
+    const id = "sent-back-step:ship:build";
+    expect(await runWorkshopDraft(panelDeps, manifest(), { id, digest: "old" })).toMatchObject({
+      ok: false, errors: [expect.stringContaining("changed since it was shown")],
+    });
+    await panelDeps.workshop!.store.discard("squad-alpha", id);
+    expect(await runWorkshopDraft(panelDeps, manifest(), { id })).toMatchObject({
+      ok: false, errors: [expect.stringContaining("no Workshop item")],
+    });
+    expect(panelDeps.run).not.toHaveBeenCalledWith(expect.arrayContaining(["agent"]));
   });
 });

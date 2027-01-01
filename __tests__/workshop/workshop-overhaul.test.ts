@@ -130,13 +130,13 @@ describe("Workshop & Workflow regression guards", () => {
     expect(libRec!.why).not.toContain("(Sage)");
   });
 
-  it("renders structured step cards in Workshop markup with raw diff inside a collapsed <details>", () => {
+  it("renders structured step cards in Workshop markup for proposals with raw diff inside a collapsed <details>", () => {
     const html = workshopMarkup(
       [
         {
-          id: "skill-slot:test",
-          source: "suggestion",
-          kind: "skill-slot",
+          id: "proposal:test-wf",
+          source: "proposal",
+          kind: "proposal",
           title: "Test workflow",
           why: ["Reason"],
           evidence: ["skill code-review (quill)"],

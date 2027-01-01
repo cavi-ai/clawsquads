@@ -6,55 +6,92 @@ import { squad } from "../helpers/workshop-squad.js";
 
 const build = { id: "build", title: "Build the change", runner: "brick" };
 const ship = { id: "ship", name: "Ship a change", steps: [build, { id: "release", title: "Release it", runner: "atlas", needs: ["build"] }] };
-const reviewed = {
-  ...ship,
-  steps: [
-    build,
-    { id: "review-build", title: "Review: Build the change", runner: "quill", needs: ["build"] },
-    { id: "release", title: "Release it", runner: "atlas", needs: ["build", "review-build"] },
-  ],
-};
 
-const suggestion = (over: Partial<WorkflowSuggestion> = {}): WorkflowSuggestion => ({
+const signal = (over: Partial<WorkflowSuggestion> = {}): WorkflowSuggestion => ({
   id: "sent-back-step:ship:build",
   kind: "sent-back-step",
-  title: "Ship a change: add a review after build",
-  why: ["Step build was sent back 2 times across 2 runs."],
+  title: "Ship a change: step build sent back 2 times",
+  why: ["Step build (brick) was sent back 2 times across 2 runs."],
   evidence: ["c1", "c2"],
-  replaces: "ship",
-  workflow: reviewed as never,
+  targetWorkflowId: "ship",
+  draftInstruction: 'Update workflow "ship" in place to add verification after step "build".',
   ...over,
 });
 
 const changed = (lines: string[], mark: string): string[] => lines.slice(2).filter((line) => line.startsWith(mark));
 
 describe("workshopItems", () => {
-  it("shows a new workflow as a diff that adds every line", () => {
-    const [item] = workshopItems(squad(), { suggestions: [suggestion({ id: "skill-slot:ship", kind: "skill-slot", workflow: ship as never })], proposals: [] });
-    expect(item).toMatchObject({ id: "skill-slot:ship", source: "suggestion", kind: "skill-slot", workflowId: "ship", replaces: false, errors: [] });
-    expect(item!.diff.slice(0, 2)).toEqual(["--- no workflow", "+++ workflow ship in this item"]);
-    expect(changed(item!.diff, "-")).toEqual([]);
-    expect(changed(item!.diff, "+")).toHaveLength(item!.diff.length - 3);
-    expect(item!.diff).toContain('+  "id": "ship",');
+  it("represents pending proposals with a unified diff against the live workflow", () => {
+    const manifest = squad({ workflows: [ship] });
+    const updatedShip = {
+      ...ship,
+      steps: [
+        build,
+        { id: "review-build", title: "Review build", runner: "quill", needs: ["build"] },
+        { id: "release", title: "Release it", runner: "atlas", needs: ["build", "review-build"] },
+      ],
+    };
+    const [item] = workshopItems(manifest, {
+      suggestions: [],
+      proposals: [{ workflow: updatedShip as never, submittedBy: "quill", submittedAt: "2026-12-23T10:00:00.000Z" }],
+    });
+    expect(item?.source).toBe("proposal");
+    if (item?.source !== "proposal") throw new Error("expected proposal item");
+    expect(item).toMatchObject({ workflowId: "ship", replaces: true, submittedBy: "quill", errors: [] });
+    expect(item.diff.slice(0, 2)).toEqual(["--- workflow ship in the squad", "+++ workflow ship in this item"]);
+    expect(changed(item.diff, "+").some((line) => line.includes('"review-build"'))).toBe(true);
   });
 
-  it("shows a change to a live workflow as only the lines that differ", () => {
-    const [item] = workshopItems(squad({ workflows: [ship] }), { suggestions: [suggestion()], proposals: [] });
-    expect(item).toMatchObject({ workflowId: "ship", replaces: true, why: ["Step build was sent back 2 times across 2 runs."], evidence: ["c1", "c2"] });
-    expect(item!.diff.slice(0, 2)).toEqual(["--- workflow ship in the squad", "+++ workflow ship in this item"]);
-    expect(changed(item!.diff, "+").some((line) => line.includes('"review-build"'))).toBe(true);
-    expect(changed(item!.diff, "-").length).toBeGreaterThan(0);
-    expect(item!.diff.join("\n")).not.toContain('"name": "Ship a change"');
+  it("represents mechanical signals without fabricated workflows or diffs", () => {
+    const [targeting, standalone] = workshopItems(squad({ workflows: [ship] }), {
+      suggestions: [
+        signal(),
+        signal({
+          id: "project-check-new:app",
+          kind: "project-check",
+          title: "App: draft a workflow verified by pnpm test",
+          targetWorkflowId: undefined,
+          project: "app",
+          evidence: ["/work/app/package.json"],
+          draftInstruction: 'Design a reusable workflow scoped to project "app".',
+        }),
+      ],
+      proposals: [],
+    });
+    expect(targeting).toMatchObject({
+      id: "sent-back-step:ship:build",
+      source: "suggestion",
+      kind: "sent-back-step",
+      targetWorkflowId: "ship",
+      workflowId: "ship",
+      replaces: true,
+      diff: [],
+      errors: [],
+      draftInstruction: 'Update workflow "ship" in place to add verification after step "build".',
+    });
+    expect(targeting?.workflow).toBeUndefined();
+
+    expect(standalone).toMatchObject({
+      id: "project-check-new:app",
+      source: "suggestion",
+      kind: "project-check",
+      project: "app",
+      workflowId: "",
+      replaces: false,
+      diff: [],
+      errors: [],
+    });
+    expect(standalone?.targetWorkflowId).toBeUndefined();
+    expect(standalone?.workflow).toBeUndefined();
   });
 
-  it("lists proposals first and leaves out discarded suggestions and ones the squad already has", () => {
+  it("lists proposals first and leaves out discarded signals while keeping active signals targeting live workflows", () => {
     const manifest = squad({ workflows: [ship] });
     const items = workshopItems(manifest, {
       proposals: [{ workflow: { id: "notes-pass", goal: "A second reader.", steps: [{ id: "draft", title: "Draft", runner: "quill" }] } as never, submittedBy: "quill", submittedAt: "2026-12-23T10:00:00.000Z" }],
       suggestions: [
-        suggestion({ id: "gone" }),
-        suggestion({ id: "same-as-live", workflow: ship as never }),
-        suggestion(),
+        signal({ id: "gone" }),
+        signal(),
       ],
       discarded: ["gone"],
     });
@@ -71,11 +108,12 @@ describe("workshopItems", () => {
     expect(item!.workflowId).toBe("ghosted");
   });
 
-  it("gives the same workflow the same digest and a changed one another", () => {
+  it("gives stable digests for identical items and distinct digests for changed items", () => {
     const manifest = squad();
-    const digestOf = (workflow: unknown) => workshopItems(manifest, { suggestions: [suggestion({ workflow: workflow as never })], proposals: [] })[0]!.digest;
-    expect(digestOf(ship)).toMatch(/^[0-9a-f]{16}$/);
-    expect(digestOf(ship)).toBe(digestOf({ ...ship }));
-    expect(digestOf(reviewed)).not.toBe(digestOf(ship));
+    const digestOf = (over: Partial<WorkflowSuggestion>) =>
+      workshopItems(manifest, { suggestions: [signal(over)], proposals: [] })[0]!.digest;
+    expect(digestOf({})).toMatch(/^[0-9a-f]{16}$/);
+    expect(digestOf({})).toBe(digestOf({}));
+    expect(digestOf({ draftInstruction: "Different instruction" })).not.toBe(digestOf({}));
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyLibraryChanges,
+  formatLibraryPlan,
   libraryStatus,
   libraryStoreKey,
   planLibrary,
@@ -167,6 +168,13 @@ describe("planLibrary own mode", () => {
     };
     const plan = planLibrary({ manifest: manifestFor("garden"), hostConfig: host, mode: "own" });
     expect(plan.refusals[0]?.message).toContain("member lead is listed in store research");
+  });
+
+  it("formats own-mode plans with standing-agent and ephemerals-excluded copy", () => {
+    const plan = planLibrary({ manifest: manifestFor("garden"), hostConfig: {}, mode: "own" });
+    expect(formatLibraryPlan(plan)[0]).toBe(
+      "library for garden: each standing agent keeps its own isolated store (lead, builder; ephemerals excluded)",
+    );
   });
 });
 

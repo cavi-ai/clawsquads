@@ -33,6 +33,7 @@ import { runProposerGrant, runSystemAgentSetup } from "./panel-actions/proposer-
 import { runScanPropose, runWorkshopTeach } from "./panel-actions/scan-and-workshop-actions.js";
 import { runSwarmExport, runSwarmSync } from "./panel-actions/swarm-actions.js";
 import { runWorkshopApply, runWorkshopDiscard, runWorkshopSuggest } from "./panel-actions/workshop-actions.js";
+import { runWorkshopDraft } from "../../actions/workshop-draft-action.js";
 import {
   runExportTemplates,
   runLibrarySetupAction,
@@ -62,6 +63,10 @@ import {
   runWorkflowReject,
   runWorkflowStartAction,
 } from "../../actions/workflow-actions.js";
+import {
+  runWorkflowLobsterDiscardCheckpoint,
+  runWorkflowRepairPaths,
+} from "../../actions/workflow-repair-actions.js";
 
 export type { LiveCardBrief, PanelActionDeps, PanelActionResult, SquadProposalActionDeps };
 export { browseDir, runProposerGrant, runSquadProposalAction, runSystemAgentSetup, SQUAD_PROPOSAL_ACTIONS };
@@ -148,6 +153,8 @@ export async function runPanelAction(deps: PanelActionDeps, action: unknown, arg
       return runWorkflowLobsterRun(deps, manifest, a);
     case "workflow-lobster-resume":
       return runWorkflowLobsterResume(deps, manifest, a);
+    case "workflow-lobster-discard-checkpoint":
+      return runWorkflowLobsterDiscardCheckpoint(deps, manifest, a);
     case "workflow-engine-list":
       return runWorkflowEngineList(deps);
     case "workflow-engine-export":
@@ -176,6 +183,8 @@ export async function runPanelAction(deps: PanelActionDeps, action: unknown, arg
       return runWorkflowPropose(deps, manifest, a);
     case "workflow-refine":
       return runWorkflowRefine(deps, manifest, a);
+    case "workflow-repair-paths":
+      return runWorkflowRepairPaths(deps, manifest, a);
     case "workflow-reject":
       return runWorkflowReject(deps, manifest, a);
     case "workflow-grade":
@@ -194,6 +203,8 @@ export async function runPanelAction(deps: PanelActionDeps, action: unknown, arg
       return runWorkshopSuggest(deps, manifest);
     case "workshop-item-apply":
       return runWorkshopApply(deps, manifest, a);
+    case "workshop-item-draft":
+      return runWorkshopDraft(deps, manifest, a);
     case "workshop-item-discard":
       return runWorkshopDiscard(deps, manifest, a);
     case "openshell-policies-write":

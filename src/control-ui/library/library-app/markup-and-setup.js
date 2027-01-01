@@ -143,7 +143,7 @@ function libSetupChangeText(change) {
   var storeAt = path.indexOf("stores.");
   if (storeAt !== -1) {
     var n = after && after.agents ? after.agents.length : 0;
-    return "Create the library " + (after && after.label ? "“" + after.label + "”" : "") + " for " + n + (n === 1 ? " member." : " members.");
+    return "Create the library " + (after && after.label ? "“" + after.label + "”" : "") + " for " + n + (n === 1 ? " standing agent." : " standing agents.");
   }
   return "Change " + path + ".";
 }
@@ -193,8 +193,9 @@ export function libSetupKnowledgeMarkup(u) {
   if (libSetupNeedsCompletion(u)) return errorsMarkup("libsetup", u.errors) + libSetupSubmitMarkup(u);
   return (
     '<fieldset class="libq"' + (u.busy || u.planning ? " disabled" : "") + '><legend>How should the library be shared?</legend>' +
-    '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="team"' + (u.mode === "team" ? " checked" : "") + "> One shared library for the team</label>" +
-    '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="own"' + (u.mode === "own" ? " checked" : "") + "> One library per member</label></fieldset>" +
+    '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="team"' + (u.mode === "team" ? " checked" : "") + "> One shared library for standing agents</label>" +
+    '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="own"' + (u.mode === "own" ? " checked" : "") + "> One library per standing agent</label>" +
+    '<p class="dim" style="margin:6px 0 0">Applies to standing agents (coordinator and specialists) only — ephemeral profiles do not get Knowledge stores.</p></fieldset>' +
     libSetupPlanMarkup(u) + errorsMarkup("libsetup", u.errors)
   );
 }
@@ -294,7 +295,7 @@ export function libClipDrawerMarkup() {
 export function libraryStoreLine() {
   var k = state.live && state.live.knowledge;
   if (!k || k.error || !k.enabled || libSetupApplies(state.library)) return "";
-  return k.store ? k.store.label + " · " + k.store.members.length + (k.store.members.length === 1 ? " member" : " members") : "Knowledge is on";
+  return k.store ? k.store.label + " · " + k.store.members.length + (k.store.members.length === 1 ? " standing agent" : " standing agents") : "Knowledge is on";
 }
 /** What the LIBRARY view opens with: only alerts, retry/completion banners, or the genuine empty-state setup panel. */
 export function libraryHeaderMarkup(snapshot) {

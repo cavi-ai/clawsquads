@@ -377,15 +377,17 @@ openclaw clawsquads workflow export --squad research-desk --workflow weekly-dige
 | Subcommand | Flags | Purpose |
 | --- | --- | --- |
 | `list` | `--json` | List what waits in the Workshop. |
-| `show` | `--id <item>` (required), `--json` | Show one item: reason, evidence, diff against the live workflow. |
-| `apply` | `--id <item>` (required), `--json` | Save the item's workflow to the squad; the replaced manifest is kept in history. |
+| `show` | `--id <item>` (required), `--json` | Show a signal's evidence and draft instructions or a proposal's diff. |
+| `draft` | `--id <item>` (required), `--json` | Ask the coordinator to draft from a signal and print the unsaved workflow as JSON. |
+| `apply` | `--id <item>` (required), `--json` | Save a pending proposal to the squad and keep the previous manifest in history. |
 | `discard` | `--id <item>` (required), `--json` | Drop an item: a suggestion stays out of the list, a pending proposal is removed. |
 
 Item ids come from `workshop list`.
 
 ```sh
 openclaw clawsquads workshop list --squad research-desk
-openclaw clawsquads workshop apply --squad research-desk --id <item>
+openclaw clawsquads workshop draft --squad research-desk --id <signal>
+openclaw clawsquads workshop apply --squad research-desk --id <proposal>
 ```
 
 ## Ledger and history

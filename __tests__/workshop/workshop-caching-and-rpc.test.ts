@@ -49,7 +49,18 @@ function makeHarness() {
         stderr: "",
       };
     }
-    if (args[0] === "workboard" && args[1] === "list") return { code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" };
+    if (args[0] === "workboard" && args[1] === "list") {
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          cards: [1, 2, 3].flatMap((n) => [
+            { id: `d-${n}`, title: "Draft summary", agentId: "member-three", status: "done", completedAt: n * 100 },
+            { id: `p-${n}`, title: "Publish summary", agentId: "member-one", status: "done", parents: [`d-${n}`], completedAt: n * 100 + 10 },
+          ]),
+        }),
+        stderr: "",
+      };
+    }
     if (args[0] === "agents") return { code: 0, stdout: "[]", stderr: "" };
     if (args[0] === "models") return { code: 0, stdout: JSON.stringify({ models: [] }), stderr: "" };
     if (args[0] === "config") return { code: 0, stdout: "{}", stderr: "" };
@@ -180,18 +191,20 @@ describe("Workshop caching and in-process RPC", () => {
     const nonce = nonceMatch![1]!;
 
     const initial = JSON.parse((await h.readWorkshop()).body) as { html: string };
-    expect(initial.html).toContain('data-ws-discard="skill-slot:plan-build-review"');
+    const match = initial.html.match(/data-ws-discard="(repeated-sequence:[0-9a-f]{12})"/);
+    expect(match).not.toBeNull();
+    const itemId = match![1]!;
     const skillsBefore = skillCalls(h.calls);
     const boardsBefore = boardCalls(h.calls);
 
-    const discarded = await h.postAction(nonce, "workshop-item-discard", { id: "skill-slot:plan-build-review" });
+    const discarded = await h.postAction(nonce, "workshop-item-discard", { id: itemId });
     expect(discarded.statusCode).toBe(200);
     // Skill reads stay warm, but the board is read again before the write.
     expect(skillCalls(h.calls)).toBe(skillsBefore);
     expect(boardCalls(h.calls)).toBe(boardsBefore + 1);
 
     const after = JSON.parse((await h.readWorkshop()).body) as { html: string };
-    expect(after.html).not.toContain('data-ws-discard="skill-slot:plan-build-review"');
+    expect(after.html).not.toContain(`data-ws-discard="${itemId}"`);
     expect(boardCalls(h.calls)).toBe(boardsBefore + 2);
   });
 
@@ -200,7 +213,7 @@ describe("Workshop caching and in-process RPC", () => {
     const page = await h.getPage();
     const nonce = page.body.match(/"nonce":"([^"]+)"/)![1]!;
     const initial = JSON.parse((await h.readWorkshop()).body) as { html: string };
-    const itemId = "skill-slot:plan-build-review";
+    const itemId = initial.html.match(/data-ws-discard="(repeated-sequence:[0-9a-f]{12})"/)![1]!;
     expect(initial.html).toContain(`data-ws-discard="${itemId}"`);
 
     const entry = h.registry.get("squad-alpha")!;

@@ -316,9 +316,14 @@ describe("Staffing & Health quick fixes", () => {
 
     const healthHtml = tab.renderStaffingHealthView();
     expect(healthHtml).toContain('data-health-fix="fix-workflow-tmp:*"');
+    expect(healthHtml).toContain("Ask AI to fix workflow paths (3)");
     expect(healthHtml).toContain('data-health-fix="fix-workflow-tmp:batch-flow"');
+    expect(healthHtml).toContain("Ask AI to fix paths");
     expect(tab.renderTeamCheck()).toContain('data-health-fix="fix-workflow-tmp:*"');
-    expect(tab.errorsMarkup("drawer", ['error workflow-tmp-path workflows.0.steps.0.outputs: step "source" outputs uses temporary path ".tmp/batch/roles.md"'])).toContain('data-health-fix="fix-workflow-tmp:*"');
+    expect(tab.renderTeamCheck()).toContain("Ask AI to fix workflow paths");
+    const errHtml = tab.errorsMarkup("drawer", ['error workflow-tmp-path workflows.0.steps.0.outputs: step "source" outputs uses temporary path ".tmp/batch/roles.md"']);
+    expect(errHtml).toContain('data-health-fix="fix-workflow-tmp:*"');
+    expect(errHtml).toContain("Ask AI to fix all workflow paths");
   });
 
   it("keeps mounted and relative artifact names linked and rewrites only local prose tokens", () => {
@@ -343,28 +348,108 @@ describe("Staffing & Health quick fixes", () => {
     ]);
   });
 
-  it("resubmits the rejected workflow draft with its live edits and targets only that workflow", async () => {
+  it("routes drawer fix-workflow-tmp clicks through coordinator workflow-refine repair", async () => {
     const manifest = makeManifest();
     const tab = loadHealthTab(manifest);
+    const repaired = { id: "draft", dir: "runs/draft", steps: [{ id: "run", runner: "lead", title: "Edited title" }] };
     Object.assign(tab.state, {
       add: "workflow",
+      workflowEditing: false,
+      workflowSourceRevision: null,
+      workflowPendingId: "draft",
+      workflowPendingRevision: "pending-draft",
       workflowProposal: { id: "draft", steps: [{ id: "run", runner: "lead", title: "Run" }] },
     });
     tab.render = vi.fn();
-    tab.post = vi.fn().mockResolvedValue({ ok: false });
+    tab.post = vi.fn().mockResolvedValue({ ok: true, proposal: repaired, sessionKey: "agent:lead:repair" });
     const drawer = tab.document.getElementById("drawer");
     drawer.innerHTML = '<input data-f="wfDir" value="/tmp/draft"><input data-f="wfTitle0" value="Edited title">' +
       tab.errorsMarkup("drawer", ['workflow "draft" dir uses temporary path "/tmp/draft"']);
+    expect(drawer.innerHTML).toContain("Ask AI to fix workflow paths");
     tab.onPanelClick({ target: drawer.querySelector('[data-health-fix="fix-workflow-tmp:*"]') });
     await setImmediate();
 
-    expect(tab.post).toHaveBeenCalledWith("/plugins/clawsquads/panel/manifest", expect.objectContaining({
-      repairWorkflowPaths: "draft",
-      manifest: expect.objectContaining({
-        workflows: [...manifest.workflows!, {
-          id: "draft", dir: "/tmp/draft", steps: [{ id: "run", runner: "lead", title: "Edited title" }],
-        }],
+    expect(tab.post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", expect.objectContaining({
+      nonce: "n1",
+      action: "workflow-refine",
+      async: true,
+      args: expect.objectContaining({
+        editing: false,
+        repairPaths: true,
+        sourceRevision: null,
+        pendingId: "draft",
+        proposalId: "pending-draft",
+        workflow: { id: "draft", dir: "/tmp/draft", steps: [{ id: "run", runner: "lead", title: "Edited title" }] },
+        instruction: expect.stringContaining("Replace every temporary path"),
       }),
-    }), "drawer");
+    }), "drawer", expect.any(Function));
+    expect(tab.state.workflowProposal).toEqual(repaired);
+    expect(tab.state.workflowSessionKey).toBe("agent:lead:repair");
+    expect(tab.state.healthFixBusy).toBe(false);
+  });
+
+  it("routes Staffing & Health fix-workflow-tmp through workflow-repair-paths and opens the review drawer", async () => {
+    const manifest = makeManifest();
+    const tab = loadHealthTab(manifest);
+    const repaired = { ...manifest.workflows![0]!, dir: "runs/pipeline" };
+    const toasts: Array<[string, string]> = [];
+    const goes: string[] = [];
+    Object.assign(tab.SNAPSHOT, { workflowRevisions: { pipeline: "rev-1" } });
+    tab.render = vi.fn();
+    tab.toast = (text: string, tone: string) => { toasts.push([text, tone]); };
+    tab.go = (hash: string) => { goes.push(hash); };
+    tab.post = vi.fn().mockResolvedValue({
+      ok: true,
+      proposal: repaired,
+      sourceRevision: "rev-1",
+      remainingWorkflowIds: ["other-wf"],
+      sessionKey: "agent:lead:repair-1",
+    });
+
+    await tab.runHealthFix("fix-workflow-tmp:pipeline", false);
+
+    expect(tab.post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", {
+      nonce: "n1",
+      action: "workflow-repair-paths",
+      args: { workflowId: "pipeline" },
+      async: true,
+    }, "staffing", expect.any(Function));
+    expect(tab.state.workflowProposal).toEqual(repaired);
+    expect(tab.state.workflowEditing).toBe(true);
+    expect(tab.state.workflowSourceRevision).toBe("rev-1");
+    expect(tab.state.workflowSessionKey).toBe("agent:lead:repair-1");
+    expect(goes).toEqual(["#workflows/add=workflow"]);
+    expect(toasts.some(([msg, tone]) => tone === "ok" && msg.includes("1 more workflow"))).toBe(true);
+  });
+
+  it("renders a 1-click discard button for stale Lobster checkpoints and posts discard on confirm", async () => {
+    const manifest = makeManifest();
+    const tab = loadHealthTab(manifest);
+    const toasts: Array<[string, string]> = [];
+    let polls = 0;
+    tab.render = vi.fn();
+    tab.poll = async () => { polls++; };
+    tab.toast = (text: string, tone: string) => { toasts.push([text, tone]); };
+    tab.confirmDanger = vi.fn().mockResolvedValue(true);
+    tab.post = vi.fn().mockResolvedValue({ ok: true, discarded: "wf-pipeline-123.json" });
+
+    const html = tab.errorsMarkup("work", ["Lobster run awaiting approval (wf-pipeline-123.json) does not match this workflow."]);
+    expect(html).toContain('data-discard-lobster-checkpoint="wf-pipeline-123.json"');
+    expect(html).toContain("Discard stale checkpoint");
+
+    const host = tab.document.createElement("div");
+    host.innerHTML = html;
+    tab.document.body.append(host);
+    tab.onPanelClick({ target: host.querySelector("[data-discard-lobster-checkpoint]") });
+    await setImmediate();
+
+    expect(tab.confirmDanger).toHaveBeenCalledTimes(1);
+    expect(tab.post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", {
+      nonce: "n1",
+      action: "workflow-lobster-discard-checkpoint",
+      args: { checkpointFile: "wf-pipeline-123.json", confirm: true },
+    }, "work");
+    expect(toasts).toEqual([["Discarded stale Lobster checkpoint.", "ok"]]);
+    expect(polls).toBe(1);
   });
 });

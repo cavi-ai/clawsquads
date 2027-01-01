@@ -1,9 +1,11 @@
 import { SNAPSHOT, esc, renderTier2Bar, state } from "../core/01-squad-query.js";
 import { viewHead } from "../squad/04b-empty-catalog.js";
-import { errorsMarkup } from "../forms/09-field-markup.js";
+import { errorsMarkup, clearErrors } from "../forms/09-field-markup.js";
 import { JOB_LABELS, PROG, postJob, progressMarkup } from "../core/11-read-form.js";
 import { confirmDanger } from "../core/11c-danger-confirm.js";
 import { render } from "../drawers/12-first-drawer-control.js";
+import { go } from "../core/13b-on-browse-click.js";
+import { applyProposedWorkflowDraft } from "../workflows/07b-render-workflow-proposal-review.js";
 import { recordsUrl } from "./15-records.js";
 import { renderSkillChangesStrip, restoreSkillBlock, skillBlockKept } from "./18-skill-changes.js";
 // ---------------------------------------------------------------------------------------------
@@ -98,6 +100,13 @@ async function workshopAct(action, id, digest) {
   ws.busy = false;
   ws.busyId = "";
   ws.busyAction = "";
+  if (action === "workshop-item-draft" && body && body.ok && body.proposal) {
+    applyProposedWorkflowDraft(body.proposal, { sourceRevision: body.sourceRevision });
+    state.workflowSessionKey = body.sessionKey || "";
+    clearErrors();
+    go("#workflows/add=workflow");
+    return;
+  }
   if (body && body.ok) ensureWorkshop(false, true);
   render();
 }
@@ -106,6 +115,11 @@ document.addEventListener("click", function (ev) {
   var apply = ev.target.closest("[data-ws-apply]");
   if (apply) {
     void workshopAct("workshop-item-apply", apply.getAttribute("data-ws-apply"), apply.getAttribute("data-ws-digest"));
+    return;
+  }
+  var draft = ev.target.closest("[data-ws-draft]");
+  if (draft) {
+    void workshopAct("workshop-item-draft", draft.getAttribute("data-ws-draft"), draft.getAttribute("data-ws-digest"));
     return;
   }
   var discard = ev.target.closest("[data-ws-discard]");

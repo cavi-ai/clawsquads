@@ -20,6 +20,9 @@ import { workflowRevision } from "../../src/workflow/workflow-run.js";
 import { createWorkflowProposalStore, type WorkflowProposalStore } from "../../src/workflow/workflow-proposals.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
 import { res } from "../helpers/route-response.js";
+import { loadWorkflowHelpers, type WorkflowFixture } from "../helpers/workflow-runtime.js";
+import { baseWorkflowState, fakeWorkflowDrawerDocument, workflowFixture, workflowSnapshot, workflowStep } from "../helpers/panel-app-runtime.js";
+import { loadTab } from "../helpers/tab-script.js";
 
 type RouteParams = { path: string; auth: string; handler: Function };
 
@@ -361,5 +364,153 @@ describe("pending workflow proposals in the tab", () => {
     await action.handler(post(PANEL_ACTION_PATH, { nonce: page.nonce, squad: "squad-alpha", action: "workflow-reject", args: { workflowId: "nope", proposalId: "stale" } }), r.io);
     expect(r.out.statusCode).toBe(422);
     expect(JSON.parse(r.out.body).errors[0]).toMatch(/no pending workflow proposal "nope"/);
+  });
+});
+
+describe("in-place workflow updates in the proposal UI", () => {
+  it("renders Target workflow selector when workflows exist, preserves selection, and sends targetWorkflowId", async () => {
+    const existing = workflowFixture({ id: "billing", name: "Billing flow" });
+    const snapshot = workflowSnapshot([existing]);
+    const state = baseWorkflowState({ workflowAskDraft: { goal: "Update billing", targetWorkflowId: "billing" } });
+    const postMock = vi.fn().mockResolvedValue({ ok: true, proposal: { ...existing, steps: [...existing.steps, workflowStep("verify", "Verify", "atlas")] } });
+    const doc = {
+      ...(fakeWorkflowDrawerDocument({ goal: "Update billing" }) as Record<string, unknown>),
+      querySelector: (selector: string) => {
+        if (selector === '#drawer [data-f="goal"]') return { value: "Update billing" };
+        if (selector === '#drawer [data-f="wfTarget"]') return { value: "billing" };
+        return null;
+      },
+    };
+    const api = loadWorkflowHelpers(snapshot, state, postMock, vi.fn(), vi.fn(), vi.fn(), doc) as ReturnType<typeof loadWorkflowHelpers> & {
+      applyProposedWorkflowDraft: (proposal: WorkflowFixture, opts?: { project?: string; targetWorkflowId?: string; sourceRevision?: string }) => void;
+    };
+
+    const designHtml = api.renderWorkflowDesign();
+    expect(designHtml).toContain('data-f="wfTarget"');
+    expect(designHtml).toContain('<option value="">Auto (update matching workflow or create new)</option>');
+    expect(designHtml).toContain('<option value="billing" selected>Update existing: Billing flow (2 steps)</option>');
+    expect(designHtml).toContain('<option value="__new__">Create a separate new workflow</option>');
+
+    expect(api.renderWorkflowDesign.call(null)).toContain('value="billing" selected');
+    expect(loadWorkflowHelpers(workflowSnapshot([]), baseWorkflowState(), vi.fn(), vi.fn(), vi.fn(), vi.fn()).renderWorkflowDesign()).not.toContain('data-f="wfTarget"');
+
+    await api.askWorkflowPropose();
+    expect(postMock).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", {
+      nonce: "n1",
+      action: "workflow-propose",
+      args: { goal: "Update billing", targetWorkflowId: "billing" },
+    });
+    expect((state.workflowProposal as WorkflowFixture).id).toBe("billing");
+    expect(state.workflowEditing).toBe(true);
+  });
+
+  it("applyProposedWorkflowDraft updates in place by default and creates a new ID only for __new__", async () => {
+    const existing = { ...workflowFixture({ id: "billing", name: "Billing flow", project: "core", engine: "workboard" }), dir: "runs/billing" };
+    const snapshot = { ...workflowSnapshot([existing]), workflowRevisions: { billing: "rev-billing" } };
+    const state = baseWorkflowState();
+    const postMock = vi.fn().mockResolvedValue({ ok: true });
+    const api = loadWorkflowHelpers(snapshot, state, postMock, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument()) as ReturnType<typeof loadWorkflowHelpers> & {
+      applyProposedWorkflowDraft: (proposal: WorkflowFixture, opts?: { project?: string; targetWorkflowId?: string; sourceRevision?: string }) => void;
+    };
+
+    const inPlace = workflowFixture({
+      id: "billing",
+      name: "Billing flow v2",
+      steps: [workflowStep("plan", "Plan the schema", "atlas"), workflowStep("audit", "Audit billing", "vale")],
+    });
+    delete inPlace.project;
+    api.applyProposedWorkflowDraft(inPlace, { sourceRevision: "rev-billing" });
+    expect(inPlace.id).toBe("billing");
+    expect(inPlace.project).toBe("core");
+    expect((inPlace as WorkflowFixture & { dir?: string }).dir).toBe("runs/billing");
+    expect(inPlace.engine).toBe("workboard");
+    expect(state.workflowEditing).toBe(true);
+    expect(state.workflowSourceRevision).toBe("rev-billing");
+
+    const reviewHtml = api.renderWorkflowProposalReview();
+    expect(reviewHtml).toContain('Updating existing workflow "Billing flow" (billing) in place · +1 added · 1 kept');
+
+    await api.approveWorkflowProposal();
+    const savedManifest = postMock.mock.calls[0]![1] as { manifest: { workflows: WorkflowFixture[] } };
+    expect(savedManifest.manifest.workflows.map((w) => w.id)).toEqual(["billing"]);
+
+    const separate = workflowFixture({ id: "billing", name: "Billing fork" });
+    api.applyProposedWorkflowDraft(separate, { targetWorkflowId: "__new__" });
+    expect(separate.id).toBe("billing-2");
+    expect(state.workflowEditing).toBe(false);
+    expect(state.workflowSourceRevision).toBeNull();
+  });
+
+  it("wires workshop [data-ws-draft] and resumeJob recovery for workflow-repair-paths and workshop-item-draft", async () => {
+    const existing = workflowFixture({ id: "billing", name: "Billing flow" });
+    const revised = { ...existing, name: "Billing flow revised", steps: [...existing.steps, workflowStep("check", "Check", "atlas")] };
+    const snap = { ...workflowSnapshot([existing]), workflowRevisions: { billing: "rev-1" } };
+
+    // 1) Workshop [data-ws-draft] click -> workshop-item-draft -> review drawer
+    const goesWs: string[] = [];
+    const wsTab = loadTab({
+      SNAPSHOT: snap,
+      state: {
+        view: "#workshop",
+        workshop: { squad: "squad-x", html: '<button type="button" data-ws-draft="sig-1">Draft revision</button>', loading: false, error: "" },
+      },
+      go: (h: string) => { goesWs.push(h); },
+      render: vi.fn(),
+      post: vi.fn().mockResolvedValue({
+        ok: true,
+        proposal: structuredClone(revised),
+        sourceRevision: "rev-1",
+        signalId: "sig-1",
+        sessionKey: "agent:atlas:ws-draft",
+      }),
+    }, { plainJobs: true }) as unknown as {
+      state: Record<string, unknown>;
+      document: Document;
+      post: ReturnType<typeof vi.fn>;
+    };
+    const btn = wsTab.document.createElement("button");
+    btn.setAttribute("data-ws-draft", "sig-1");
+    wsTab.document.body.append(btn);
+    btn.click();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(wsTab.post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", {
+      nonce: "n1",
+      action: "workshop-item-draft",
+      args: { id: "sig-1" },
+    });
+    expect(wsTab.state.workflowProposal).toMatchObject({ id: "billing", name: "Billing flow revised" });
+    expect(wsTab.state.workflowEditing).toBe(true);
+    expect(wsTab.state.workflowSourceRevision).toBe("rev-1");
+    expect(wsTab.state.workflowSessionKey).toBe("agent:atlas:ws-draft");
+    expect(goesWs).toEqual(["#workflows/add=workflow"]);
+
+    // 2) resumeJob recovery for workflow-repair-paths and workshop-item-draft
+    for (const [action, sessionKey] of [["workflow-repair-paths", "agent:atlas:repair"], ["workshop-item-draft", "agent:atlas:draft"]] as const) {
+      const goesResume: string[] = [];
+      const tab = loadTab({
+        SNAPSHOT: snap,
+        state: { view: "#select", jobRef: "job-1." + action },
+        go: (h: string) => { goesResume.push(h); },
+        render: vi.fn(),
+        toast: vi.fn(),
+        fetch: async () => Response.json({
+          state: "done",
+          id: "job-1",
+          action,
+          args: action === "workflow-repair-paths" ? { workflowId: "billing" } : { id: "sig-1" },
+          result: { proposal: structuredClone(revised), sourceRevision: "rev-1", sessionKey },
+        }),
+      }) as unknown as {
+        state: Record<string, unknown>;
+        resumeJob: () => Promise<void>;
+      };
+      await tab.resumeJob();
+      expect(tab.state.workflowProposal).toMatchObject({ id: "billing", name: "Billing flow revised" });
+      expect(tab.state.workflowEditing).toBe(true);
+      expect(tab.state.workflowSourceRevision).toBe("rev-1");
+      expect(tab.state.workflowSessionKey).toBe(sessionKey);
+      expect(goesResume).toEqual(["#workflows/add=workflow"]);
+    }
   });
 });

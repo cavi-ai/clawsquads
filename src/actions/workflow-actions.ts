@@ -1,12 +1,8 @@
-import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { deletedWorkflowRunnerReason } from "../host/host-sandbox.js";
-import { askAgentForJson } from "../runners/ask-coordinator.js";
-import { askModelForJson } from "../runners/ask-model.js";
-import { verifyModelRoutes } from "../squad/routing/model-routing.js";
-import { listFirstClassMembers, listProjects, listSharedMembers, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
-import { authorizedSharedHome } from "../squad/squad-registry.js";
-import { SQUAD_CARD_PRIORITIES } from "../workboard/card-spec.js";
-import { validateWorkflowProposal, workflowProposalSchema, type WorkflowProposalValidation } from "../workflow/workflow-proposals.js";
+import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { removedApprovalSteps } from "../workflow/workflow-apply.js";
+import { validateWorkflowProposal } from "../workflow/workflow-proposals.js";
+import { workflowRevision } from "../workflow/workflow-run.js";
 import type { WorkflowEngineAdapter } from "../workflow/engine-adapter.js";
 import {
   BUILTIN_VERIFIED_ENGINES,
@@ -25,65 +21,19 @@ import { DEFAULT_MEMORY_ADAPTER_ID, defaultMemoryAdapterRegistry, resolveMemoryA
 import { WORKFLOW_PROJECT_ID_MAX } from "../workflow/workboard-workflow.js";
 import { str } from "./helpers.js";
 import type { PanelActionDeps, PanelActionResult } from "./types.js";
+import {
+  askWorkflowDesignJson,
+  designRouteFailure,
+  existingWorkflowsPrompt,
+  finishWorkflowPathRepair,
+  type WorkflowDesignDeps,
+  validateDesignReply,
+  workflowRosterPrompt,
+} from "./workflow-repair-actions.js";
 
-async function designRouteFailure(deps: PanelActionDeps, manifest: SquadManifest, model?: string): Promise<PanelActionResult | undefined> {
-  if (manifest.modelRouting !== "local-only") return;
-  const { id, model: assigned } = manifest.coordinator;
-  if (assigned && model && model !== assigned) {
-    return { ok: false, errors: ["Workflow design requires the coordinator's assigned local model."] };
-  }
-  try {
-    await verifyModelRoutes(manifest, deps.run, deps.readHostConfig?.(), { agentId: id, model }, deps.callGateway);
-  } catch (error) {
-    return { ok: false, errors: [formatErrorMessage(error)] };
-  }
-}
+export { designRouteFailure, validateDesignReply, workflowRosterPrompt };
 
-function workflowRosterPrompt(manifest: SquadManifest, registry: PanelActionDeps["registry"]): string {
-  const roster = listFirstClassMembers(manifest).map(({ id, tier, role, domain, delegates, tools, skills }) =>
-    ({ id, tier, role, domain, delegates, tools, skills }));
-  const profiles = manifest.ephemerals.map(({ id, purpose, owner, memory }) => ({ id, purpose, owner, memory }));
-  const shared = listSharedMembers(manifest).filter((ref) => authorizedSharedHome(registry, manifest, ref.id));
-  return [
-    `Standing members: ${JSON.stringify(roster)}`,
-    ...(shared.length ? [`Authorized shared standing members: ${JSON.stringify(shared)}`] : []),
-    ...(profiles.length ? [
-      `Ephemeral profiles: ${JSON.stringify(profiles)}`,
-      'Use "ephemeral" only when needed. Its owner must run the step. Set ephemeralMode to "context" only to consult private notes.',
-    ] : []),
-    "Honor assigned owners. Match each unassigned step to a standing runner by domain, skills and access. Coordinator status alone confers no specialist expertise.",
-    "Plan from the project brief and prior results. Show each delegated task as a workflow step with one owner, an output and a check.",
-    "Include a review or verify the result against the brief in the delivery step. Record evidence before delivery.",
-    "Run independent work in parallel within configured limits. Each input must match a durable output from a direct dependency in needs.",
-    `Optional priority values are ${SQUAD_CARD_PRIORITIES.map(value => JSON.stringify(value)).join(", ")}. Omit unset fields.`,
-    "Keep the owner's check with the work. Avoid duplicate reviews, invented cutoffs and repeated context. Reconcile uncertain actions before retrying.",
-    "Preserve configured decisions. Add an approval only when explicitly requested by the operator.",
-    "",
-  ].join("\n");
-}
-
-/** A design turn can outlast a change to the roster or the selected project. */
-function validateDesignReply(
-  deps: PanelActionDeps,
-  manifest: SquadManifest,
-  draft: SquadWorkflow,
-  projectId = draft.project,
-): WorkflowProposalValidation {
-  const latest = deps.getManifest();
-  if (!latest || latest.id !== manifest.id || latest.coordinator.id !== manifest.coordinator.id) {
-    return { ok: false, errors: ["The squad or its coordinator changed during workflow design. Ask again."] };
-  }
-  if (projectId) {
-    const before = listProjects(manifest).find(project => project.id === projectId);
-    const after = listProjects(latest).find(project => project.id === projectId);
-    if (!before || !after || before.path !== after.path || before.isolate !== after.isolate) {
-      return { ok: false, errors: [`Project ${projectId} changed during workflow design. Review the project and ask again.`] };
-    }
-  }
-  return validateWorkflowProposal(latest, draft, deps.readHostConfig?.(), deps.registry);
-}
-
-export async function runWorkflowPropose(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>, model?: string): Promise<PanelActionResult> {
+export async function runWorkflowPropose(deps: WorkflowDesignDeps, manifest: SquadManifest, args: Record<string, unknown>, model?: string): Promise<PanelActionResult> {
   const goal = str(args.goal)?.trim();
   if (!goal) {
     return { ok: false, errors: ["workflow-propose needs goal"] };
@@ -93,29 +43,60 @@ export async function runWorkflowPropose(deps: PanelActionDeps, manifest: SquadM
   if (projectId && (projectId.length > WORKFLOW_PROJECT_ID_MAX || !project)) {
     return { ok: false, errors: [`workflow-propose: project ${JSON.stringify(projectId.slice(0, WORKFLOW_PROJECT_ID_MAX))} is not in this squad's projects`] };
   }
+  const targetWorkflowId = str(args.targetWorkflowId)?.trim() || undefined;
+  const targetedExisting = targetWorkflowId && targetWorkflowId !== "__new__"
+    ? listWorkflows(manifest).find((workflow) => workflow.id === targetWorkflowId)
+    : undefined;
+  if (targetWorkflowId && targetWorkflowId !== "__new__" && !targetedExisting) {
+    return { ok: false, errors: [`workflow-propose: unknown target workflow ${JSON.stringify(targetWorkflowId)}`] };
+  }
+  const effectiveProject = project ?? (targetedExisting?.project
+    ? listProjects(manifest).find((entry) => entry.id === targetedExisting.project)
+    : undefined);
   const prompt =
     `Design a workflow — a graph of steps with dependencies — for squad ${JSON.stringify(manifest.id)} ` +
     `to accomplish this goal:\n\n${goal}\n\n` +
-    (project ? `The workflow is scoped to the project ${JSON.stringify(project.name ?? project.id)} at ${JSON.stringify(project.path)}; plan its steps for work in that folder.\n\n` : "") +
+    (effectiveProject ? `The workflow is scoped to the project ${JSON.stringify(effectiveProject.name ?? effectiveProject.id)} at ${JSON.stringify(effectiveProject.path)}; plan its steps for work in that folder.\n\n` : "") +
+    existingWorkflowsPrompt(manifest, targetWorkflowId) +
     workflowRosterPrompt(manifest, deps.registry) +
     `Return JSON. Use lower-kebab IDs up to 48 characters and titles up to 120. Replace example runners with qualified roster IDs:\n` +
     `{"id":"sales-report","goal":"Reconcile sales by region","steps":[` +
     `{"id":"plan","title":"Define the reporting period and regional breakdown","runner":"planner","outputs":["scope.md"],"check":"Dates and regions match the brief."},` +
     `{"id":"report","title":"Reconcile regional totals","runner":"analyst","needs":["plan"],"inputs":["scope.md"],"outputs":["report.md"],"check":"Regional totals sum to the source total for the specified period."}]}`;
-  const request = { agentId: manifest.coordinator.id, prompt, schema: workflowProposalSchema };
-  const failure = await designRouteFailure(deps, manifest, model);
-  if (failure) return failure;
-  const result = model
-    ? await askModelForJson(deps.run, { ...request, model, modelRouting: manifest.modelRouting })
-    : await askAgentForJson({ run: deps.run, callGateway: deps.callGateway }, { ...request, squadId: manifest.id, purpose: "design" });
-  const session = "sessionKey" in result && typeof result.sessionKey === "string" ? { sessionKey: result.sessionKey } : {};
-  if (!result.ok) {
-    return { ok: false, errors: result.errors, ...session };
+  const ask = await askWorkflowDesignJson(deps, manifest, prompt, model);
+  if (!ask.ok) return ask.result;
+  // Project scope comes from the operator. A new workflow uses the squad's engine.
+  const { project: _project, engine: _engine, ...proposal } = ask.data;
+  const explicitEngine = str(args.engine)?.trim() || undefined;
+  const explicitDir = str(args.dir)?.trim() || undefined;
+  const savedMatch = listWorkflows(manifest).find((workflow) => workflow.id === proposal.id);
+  if (targetWorkflowId === "__new__" && savedMatch) {
+    return { ok: false, errors: [`The coordinator returned the existing workflow ${JSON.stringify(savedMatch.id)}. Ask for a distinct workflow ID.`], ...ask.session };
   }
-  // The panel applies the operator's project. A new workflow uses the squad's engine.
-  const { project: _project, engine: _engine, ...proposal } = result.data;
-  const checked = validateDesignReply(deps, manifest, proposal, projectId);
-  return checked.ok ? { ok: true, proposal: checked.workflow, ...session } : { ...checked, ...session };
+  const matchedExisting = targetedExisting ?? savedMatch;
+  const draft: SquadWorkflow = matchedExisting
+    ? {
+        ...proposal,
+        id: matchedExisting.id,
+        ...((projectId ?? matchedExisting.project) ? { project: projectId ?? matchedExisting.project } : {}),
+        ...((explicitEngine ?? matchedExisting.engine) ? { engine: explicitEngine ?? matchedExisting.engine } : {}),
+        ...((explicitDir ?? proposal.dir ?? matchedExisting.dir) ? { dir: explicitDir ?? proposal.dir ?? matchedExisting.dir } : {}),
+      }
+    : { ...proposal, ...(projectId ? { project: projectId } : {}) };
+  const checked = validateDesignReply(deps, manifest, draft, projectId ?? matchedExisting?.project);
+  if (!checked.ok) return { ...checked, ...ask.session };
+
+  const removed = matchedExisting ? removedApprovalSteps(matchedExisting, checked.workflow) : [];
+  const evolutionFields = matchedExisting
+    ? {
+        replacesExisting: true as const,
+        sourceRevision: workflowRevision(matchedExisting),
+        ...(removed.length ? { removedApprovals: removed } : {}),
+      }
+    : targetWorkflowId === "__new__"
+      ? { replacesExisting: false as const }
+      : {};
+  return { ok: true, proposal: checked.workflow, ...evolutionFields, ...ask.session };
 }
 
 /** Reject: the operator turned a pending (agent-submitted) workflow proposal down; it leaves the
@@ -187,7 +168,7 @@ const MAX_REFINE_INSTRUCTION_CHARS = 1500;
 /** Asks the squad coordinator to refine one workflow (or one target step/phase) and returns a
  * validated proposal only — never writes the manifest directly. */
 export async function runWorkflowRefine(
-  deps: PanelActionDeps,
+  deps: WorkflowDesignDeps,
   manifest: SquadManifest,
   args: Record<string, unknown>,
   model?: string,
@@ -199,7 +180,8 @@ export async function runWorkflowRefine(
   if (instruction.length > MAX_REFINE_INSTRUCTION_CHARS) {
     return { ok: false, errors: [`instruction must be at most ${MAX_REFINE_INSTRUCTION_CHARS} characters`] };
   }
-  const parsedCurrent = validateWorkflowProposal(manifest, args.workflow, deps.readHostConfig?.(), deps.registry);
+  const repairingPaths = args.repairPaths === true;
+  const parsedCurrent = validateWorkflowProposal(manifest, args.workflow, deps.readHostConfig?.(), deps.registry, { repairingPaths });
   if (!parsedCurrent.ok) return parsedCurrent;
   const current = parsedCurrent.workflow;
   const stepId = str(args.stepId)?.trim() || undefined;
@@ -216,26 +198,22 @@ export async function runWorkflowRefine(
     `Current workflow JSON:\n${JSON.stringify(current)}\n\n` +
     workflowRosterPrompt(manifest, deps.registry) +
     `Reply with one JSON object representing the FULL updated workflow, double-quoted, preserving "id": ${JSON.stringify(current.id)}.`;
-  const request = { agentId: manifest.coordinator.id, prompt, schema: workflowProposalSchema };
-  const failure = await designRouteFailure(deps, manifest, model);
-  if (failure) return failure;
-  const result = model
-    ? await askModelForJson(deps.run, { ...request, model, modelRouting: manifest.modelRouting })
-    : await askAgentForJson({ run: deps.run, callGateway: deps.callGateway }, { ...request, squadId: manifest.id, purpose: "design" });
-  const session = "sessionKey" in result && typeof result.sessionKey === "string" ? { sessionKey: result.sessionKey } : {};
-  if (!result.ok) {
-    return { ok: false, errors: result.errors, ...session };
+  const ask = await askWorkflowDesignJson(deps, manifest, prompt, model);
+  if (!ask.ok) return ask.result;
+  if (repairingPaths) {
+    const repaired = finishWorkflowPathRepair(deps, manifest, current, ask.data);
+    return repaired.ok ? { ok: true, proposal: repaired.workflow, ...ask.session } : { ...repaired, ...ask.session };
   }
   // The coordinator edits the draft without changing where or how it runs.
-  const { project: _project, engine: _engine, ...edits } = result.data;
+  const { project: _project, engine: _engine, ...edits } = ask.data;
   let proposal = { ...current, ...edits, id: current.id };
   if (stepId) {
     const revised = edits.steps.find((step) => step.id === stepId);
-    if (!revised) return { ok: false, errors: [`The refinement did not return step ${JSON.stringify(stepId)}`], ...session };
+    if (!revised) return { ok: false, errors: [`The refinement did not return step ${JSON.stringify(stepId)}`], ...ask.session };
     proposal = { ...current, steps: current.steps.map((step) => step.id === stepId ? revised : step) };
   }
   const checked = validateDesignReply(deps, manifest, proposal);
-  return checked.ok ? { ok: true, proposal: checked.workflow, ...(stepId ? { stepId } : {}), ...session } : { ...checked, ...session };
+  return checked.ok ? { ok: true, proposal: checked.workflow, ...(stepId ? { stepId } : {}), ...ask.session } : { ...checked, ...ask.session };
 }
 
 /** Lists every registered workflow engine adapter and its capabilities. */
