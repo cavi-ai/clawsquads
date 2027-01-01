@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.3] - 2027-01-01
 
 ### Added
 
@@ -28,6 +28,7 @@
 
 ### Fixed
 
+- Preserve saved approval receipts and pending workflow decisions when upgrading.
 - Allow squad upgrades to change idle workflows and remove stale schedules. Keep unresolved LangGraph decisions reachable during edits.
 - Prevent path repairs from merging distinct workflow outputs or dropping handoffs.
 - Show whether proposed profiles use a runtime lane or a dedicated agent.
