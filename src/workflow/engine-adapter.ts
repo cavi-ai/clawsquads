@@ -65,6 +65,7 @@ export type WorkflowEngineRunContext = {
 
 export type WorkflowEngineResumeContext = {
   manifest: SquadManifest;
+  manifestPath?: string;
   squadRegistry?: Pick<SquadRegistry, "byMember">;
   workflow: SquadWorkflow;
   token?: string;

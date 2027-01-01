@@ -42,7 +42,7 @@ pnpm install --frozen-lockfile
 pnpm sync:local
 ```
 
-`pnpm sync:local` builds the plugin and installs it into the local OpenClaw Gateway. It never restarts the Gateway. If the Gateway is busy it installs nothing and exits non-zero; run it again when the Gateway is idle.
+`pnpm sync:local` builds and installs the plugin without restarting the Gateway. On a live Gateway it checks the running version, commit, working tree state and build time against the installed build. An offline Gateway loads the plugin on its next start. A busy Gateway leaves the installation unchanged and returns exit code 3.
 
 Confirm the installed build:
 

@@ -1,9 +1,17 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { langGraphCheckpointPath, langGraphRevision, saveLangGraphCheckpoint } from "../../src/workflow/adapters/langgraph-checkpoints.js";
+import { boardPortFor } from "../../src/workboard/adapters/index.js";
+import { openclawCliRunner } from "../../src/runners/claws-add-runner.js";
 
 import { openLedger, type Ledger } from "../../src/ledger/store.js";
+import { runWorkflowApproveAction } from "../../src/actions/workflow-actions.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
+import { workboardApprovalId } from "../../src/workflow/approval-prompt.js";
 import { runWorkflowApprove } from "../../src/workflow/workboard-workflow.js";
-import { conflictingWorkflow, guardWorkflowEdit } from "../../src/workflow/workflow-edit.js";
+import { changedWorkflowIds, conflictingWorkflow, guardWorkflowEdit } from "../../src/workflow/workflow-edit.js";
 import {
   approvalBinding,
   approvalKey,
@@ -68,6 +76,32 @@ describe("active workflow edits", () => {
     expect(conflictingWorkflow("crew", new Map([["ship", workflowRevision(workflow)]]), [previous])).toBeUndefined();
     expect(conflictingWorkflow("outside", changes, [previous])).toBeUndefined();
     expect(conflictingWorkflow("crew", new Map([["different", undefined]]), [previous])).toBeUndefined();
+  });
+
+  it("keeps a pending LangGraph decision reachable until the checkpoint closes", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-edit-"));
+    try {
+      const file = langGraphCheckpointPath(manifest.id, workflow.id, dir);
+      const checkpoint = {
+        threadId: "thread", assistantId: workflow.id, endpoint: "endpoint", revision: langGraphRevision(manifest, workflow),
+        approvals: [{ stepId: "release", prompt: "Ship?", approvalId: "gate" }],
+      };
+      const board = boardPortFor(manifest, { run: openclawCliRunner(), explicitAdapter: "internal", readOnly: true, stateDir: dir });
+      const edit = (workflows: typeof manifest.workflows) => guardWorkflowEdit(manifest, { ...manifest, workflows }, board, { langGraphStateDir: dir });
+      await saveLangGraphCheckpoint(file, checkpoint);
+      await expect(edit([])).rejects.toThrow(/LangGraph/);
+      await expect(edit([updated])).rejects.toThrow(/LangGraph/);
+      await expect(edit([workflow, { ...workflow, id: "extra" }])).resolves.toBeUndefined();
+      const localOnly = { ...manifest, modelRouting: "local-only" as const };
+      const changeRouting = () => guardWorkflowEdit(manifest, localOnly, undefined, { langGraphStateDir: dir });
+      await expect(changeRouting()).rejects.toThrow(/LangGraph/);
+      expect(changedWorkflowIds(manifest, localOnly)).toEqual([workflow.id]);
+      await saveLangGraphCheckpoint(file, { ...checkpoint, closed: true });
+      await expect(changeRouting()).resolves.toBeUndefined();
+      await expect(edit([])).resolves.toBeUndefined();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("only requires a board read for a replacement or removal", async () => {
@@ -246,7 +280,7 @@ describe("cancelling a held Workboard approval gate", () => {
     expect(archived).toEqual(["c-gate", "c-build", "c-ship"]);
   });
 
-  it("resumes a partial cancellation only with its original gate binding", async () => {
+  it.each(["binding", "approval ID"])("resumes a partial cancellation only with its original %s", async (recovery) => {
     const flow = { id: "cancel-retry", steps: [
       { id: "gate", title: "Gate", runner: "lead", approval: { prompt: "Go?" } },
       { id: "build", title: "Build", runner: "lead", needs: ["gate"] },
@@ -271,7 +305,19 @@ describe("cancelling a held Workboard approval gate", () => {
     });
     await expect(runWorkflowApprove(deps as never, squad, { ...binding, updatedAt: 11 }, false)).resolves.toMatchObject({ ok: false });
     await expect(runWorkflowApprove(deps as never, squad, binding, true)).resolves.toMatchObject({ ok: false });
-    await expect(runWorkflowApprove(deps as never, squad, binding, false)).resolves.toMatchObject({ ok: true, archivedDependents: ["build"] });
+    const retry = { workflowId: flow.id, stepId: "gate", engine: "workboard", approved: false };
+    const approvalId = workboardApprovalId(squad.id, binding);
+    if (recovery === "approval ID") {
+      await expect(runWorkflowApproveAction(deps as never, squad, {
+        ...retry, approvalId: workboardApprovalId(squad.id, { ...binding, updatedAt: 11 }),
+      })).resolves.toMatchObject({ ok: false });
+      await expect(runWorkflowApproveAction(deps as never, squad, { ...retry, approvalId })).resolves.toMatchObject({
+        ok: true, status: "cancelled", archivedDependents: ["build"],
+      });
+      await expect(runWorkflowApproveAction(deps as never, squad, { ...retry, approvalId })).resolves.toMatchObject({ ok: false });
+    } else {
+      await expect(runWorkflowApprove(deps as never, squad, binding, false)).resolves.toMatchObject({ ok: true, archivedDependents: ["build"] });
+    }
     expect(archiveCard.mock.calls.flat()).toEqual([
       { id: "retry-gate", expectedUpdatedAt: 10 },
       { id: "retry-build", expectedUpdatedAt: 11 },

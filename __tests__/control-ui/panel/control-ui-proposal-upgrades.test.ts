@@ -244,6 +244,11 @@ describe("proposal upgrades and UI polish", () => {
     expect(html).toContain("Loadout: open → 1 tool");
     expect(html).toContain("Deny: 0 → 2");
     expect(html).toContain('<details class="prop-full-roster"><summary>View full proposed roster &amp; profiles</summary>');
+    expect(html).toContain("Runtime lane · bobby-browser__*");
+    expect(html).not.toContain("Dedicated agent · bobby-browser__*");
+    const backed = makeUpgradeProposal();
+    backed.squad.ephemerals[0]!.isolation = "backing";
+    expect(tab.proposalCardMarkup(backed, false)).toContain("Dedicated agent · bobby-browser__*");
     expect(html).toContain("Approve upgrade");
     expect(html).toContain("Edit plan");
     expect(html).toContain(">Reject</button>");
@@ -275,6 +280,22 @@ describe("proposal upgrades and UI polish", () => {
       message: "The upgrade for Alpha Ops is dropped from the proposals.",
       confirmLabel: "Reject upgrade",
     }]);
+  });
+
+  it.each([
+    [{ deny: ["exec"] }, "exec"],
+    [{ rules: [{ tool: "exec", denyParams: ["host"] }] }, "1 tool rule"],
+  ])("shows the runtime lane for a profile with %j", (tools, detail) => {
+    const prop = makeUpgradeProposal();
+    const profile = { ...prop.squad.ephemerals[1]!, tools };
+    const tab = bootConfiguredTab(makeSnapshot("alpha-ops", "Alpha Ops"), [prop]);
+    const { document } = parseHTML(tab.proposalCardMarkup({
+      ...prop, squad: { ...prop.squad, ephemerals: [profile] },
+    }, false));
+    const roster = document.querySelector(".prop-full-roster")?.textContent;
+    expect(roster).toContain("Runtime lane");
+    expect(roster).toContain(detail);
+    expect(roster).not.toContain("Uses the caller’s agent and permissions");
   });
 
   it("humanizes doctor findings, groups wildcard deny overlaps, and opens Edit plan focused on the control", () => {

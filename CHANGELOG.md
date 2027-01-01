@@ -4,6 +4,8 @@
 
 ### Added
 
+- Revise a saved workflow in the design drawer or draft one from a Workshop signal. Review temporary path repairs before saving.
+- Use [`workflow resume`](docs/cli.md#workflow-resume) for the exact Workboard card under review. LangGraph prints each prompt with its thread, step and interrupt ID.
 - [Swarm exports](docs/workflows.md#export-to-swarm) support specialist-owned runtime profiles. Each delegated step identifies its launcher, and the bundle carries tool policies for scheduled and on-demand profiles.
 - Native OpenClaw Swarm collectors can run scoped ephemeral profiles with one-shot results and configured model, skill, and tool policies.
 - The squad coordinator can list, start, and advance saved workflows from chat. Workboard cards and workflow run records link to their OpenClaw sessions.
@@ -26,6 +28,10 @@
 
 ### Fixed
 
+- Allow squad upgrades to change idle workflows and remove stale schedules. Keep unresolved LangGraph decisions reachable during edits.
+- Prevent path repairs from merging distinct workflow outputs or dropping handoffs.
+- Show whether proposed profiles use a runtime lane or a dedicated agent.
+- Verify the running Gateway build after a live local install.
 - Keep approvals bound to the run and revision under review, preserve resumable checkpoints when an approval fails, and block conflicting edits while a workflow is active.
 - Enforce squad and member budgets before Direct workflow starts and approvals. Stop assignments to deleted agents and allow eligible cards to be reassigned.
 - Preserve existing model choices and fallbacks when reapplying a squad. Authorized shared members link to model settings in their home squad.

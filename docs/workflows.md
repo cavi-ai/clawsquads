@@ -50,7 +50,9 @@ openclaw clawsquads workflow withdraw --squad <squad-id> --workflow <workflow-id
 openclaw clawsquads workflow validate --squad <squad-id> --workflow <workflow-id> --json
 ```
 
-The CLI reads a file or JSON on stdin and files a pending proposal for the operator. With `--json`, success includes `"pending":true`; invalid proposals return `"ok":false` and errors naming the step and field to fix.
+The CLI reads a file or JSON on stdin and files a pending proposal for the operator. With `--json`, success includes `"pending":true`. Invalid proposals return `"ok":false` and errors naming the step and field to fix.
+
+To revise a workflow, reuse its ID and submit the full step list. In the design drawer, **Target workflow** can select a saved workflow, let the coordinator choose a match or create a separate workflow. Review the changes and select **Approve and save**. If another edit has changed the source revision, reopen the current workflow before applying changes.
 
 For the `squad_workflow_propose` agent tool, `workshop.mode` in [plugin configuration](manifest.md#plugin-configuration) determines who can save directly:
 
@@ -152,14 +154,15 @@ openclaw clawsquads workflow resume --squad <squad-id> --approval-id <id> --reje
 
 `--cancel` cancels the checkpoint; `--token <token>` resumes by Lobster token instead of approval id.
 
-An approval is bound to the workflow revision and run number. The editor blocks changes that conflict with unfinished runs. Finish the run, resolve a paused or interrupted checkpoint, or archive the remaining Workboard cards before editing. See [Security](security.md#approval-gates).
+For Workboard, [`workflow resume`](cli.md#workflow-resume) sends the reviewed card ID, run number, revision and update time to the Gateway. For LangGraph, use the thread, step and interrupt ID printed beside the prompt.
+
+Squad upgrades, workflow edits and removals check the current board and Direct, Lobster and LangGraph checkpoints. Resolve a pending decision or finish the run before changing its workflow. The editor also checks unfinished cards from earlier runs. See [Security](security.md#approval-gates).
 
 ## Artifact handoffs
 
 Each workflow gets an organized directory at `<workflowsDir>/<workflow-id>/{briefs,inputs,runs}/` (default `<sharedDir>/workflows/<workflow-id>/`). Link a custom squad root with `workflowsDir` or per-workflow folder with `workflows[].dir`. Never point saved workflows at `tmp` or `.tmp`.
 
-If **Members → Staffing & Health** lists temporary workflow paths, select
-**Fix workflow paths** to rewrite the configuration to durable folders.
+If **Members → Staffing & Health** lists temporary paths, select **Fix workflow paths**. The coordinator proposes a repair for one workflow at a time. Check that each distinct output has its own destination and that consumers use the same names. Move existing static inputs into place before choosing **Approve and save**. Repair updates references only. Repeat for any remaining workflows.
 
 Name every handoff in the producer's `outputs` and the consumer's `inputs`, and give the consumer a direct `needs` edge to the producer. Names are relative to the workflow root (`feature/spec.md`); a name prefixed with the shared mount, such as `/squad/feature/spec.md`, refers to the same file. A name may not contain `:`, `\`, control characters, empty segments, or segments starting with `.`.
 
@@ -195,7 +198,7 @@ Every finished card is recorded in the local ledger. To improve a workflow:
 
 1. **Grade** a completed run with an isolated auditor model: `workflow grade --squad <id> --workflow <id> [--run <n>] [--auditor-model <model>]`. By default the plugin picks a capable model from a different provider than the squad's, honoring local-only routing.
 2. **Review** with `workflow grades --squad <id> [--workflow <id>] [--limit <n>]`, and add your own rating with `workflow rate --grade <id> [--score <0-100>] [--comment "<text>"]`. Provide a score, a comment, or both.
-3. **Draft and apply** a suggested change. Review the pending diff in **Workflows → Workshop**, then select **Apply** or **Discard** (`workshop list|show|apply|discard --squad <id> [--id <item>]`). Only the matching saved revision counts as applied.
+3. **Draft and apply** a suggested change. In **Workflows → Workshop**, draft a workflow from a signal or review a pending proposal. The [`workshop draft`](cli.md#workshop) command prints an unsaved workflow. Review a proposal's diff before selecting **Apply** or **Discard**. Only the matching saved revision counts as applied.
 4. **Re-run** the same brief and compare returns, time, tokens and cost by step in **Results → Run Records**, or use `ledger record --squad <id> --workflow <id> --md`. Use `--html <file>` to save a report.
 
 Change one thing per iteration and keep the brief, inputs, tools and rubric fixed. Roll back with manifest history (`history restore` or `history undo`).

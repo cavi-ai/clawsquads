@@ -348,6 +348,17 @@ describe("Staffing & Health quick fixes", () => {
     ]);
   });
 
+  it.each(["south/.tmp/report.md", "runs/report.md"])("refuses to merge a temporary output with %s", (other) => {
+    const outputs = ["north/.tmp/report.md", other];
+    const manifest = makeManifest({ workflows: [{
+      id: "report", steps: [{ id: "write", title: "Write", runner: "lead", outputs }],
+    }] });
+    const fixed = loadHealthTab(manifest).buildHealthFixManifest(manifest, "fix-workflow-tmp", "report");
+    expect(fixed.error).toContain("runs/report.md");
+    expect(fixed.manifest).toBeUndefined();
+    expect(manifest.workflows![0]!.steps[0]!.outputs).toEqual(outputs);
+  });
+
   it("routes drawer fix-workflow-tmp clicks through coordinator workflow-refine repair", async () => {
     const manifest = makeManifest();
     const tab = loadHealthTab(manifest);
@@ -418,6 +429,7 @@ describe("Staffing & Health quick fixes", () => {
     expect(tab.state.workflowEditing).toBe(true);
     expect(tab.state.workflowSourceRevision).toBe("rev-1");
     expect(tab.state.workflowSessionKey).toBe("agent:lead:repair-1");
+    expect(tab.state.workflowPathRepairSource).toEqual(manifest.workflows![0]);
     expect(goes).toEqual(["#workflows/add=workflow"]);
     expect(toasts.some(([msg, tone]) => tone === "ok" && msg.includes("1 more workflow"))).toBe(true);
   });

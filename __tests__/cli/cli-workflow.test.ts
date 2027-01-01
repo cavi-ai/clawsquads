@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { createWorkflowProposalStore } from "../../src/workflow/workflow-proposals.js";
+import { langGraphApprovalLines, workboardDecision } from "../../src/cli/commands/cmd-workflow-runs.js";
 import { cliHarness } from "../helpers/cli-harness.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
 
@@ -51,6 +52,67 @@ function setup(stdin = JSON.stringify(proposal), hostConfig?: Record<string, unk
 
 afterEach(() => {
   process.exitCode = undefined;
+});
+
+describe("Remote workflow decisions", () => {
+  const gate = { workflowId: "weekly-report", stepId: "review", cardId: "card-1", run: 3, revision: "reviewed", updatedAt: 42,
+    title: "Review", prompt: "Publish?", agentId: "ds-lead" };
+  const selection = { workflow: gate.workflowId, step: gate.stepId };
+
+  it("binds a Workboard decision to the exact reviewed card and timestamp", () => {
+    const preview = workboardDecision("ds-squad", [gate], selection);
+    expect(preview.request).toBeUndefined();
+    expect(preview.review).toMatchObject({ prompt: gate.prompt, cardId: gate.cardId, run: 3 });
+    const reviewed = { ...selection, approvalId: preview.review!.approvalId };
+    const { request } = workboardDecision("ds-squad", [gate], { ...reviewed, cancel: true });
+    expect(request).toEqual([
+      "clawsquads.workflow.approve", { json: true, timeout: "120000" },
+      { squadId: "ds-squad", workflowId: "weekly-report", stepId: "review", cardId: "card-1",
+        run: 3, revision: "reviewed", updatedAt: 42, approved: false, cancel: true },
+      { progress: false, scopes: ["operator.write"] },
+    ]);
+    expect(workboardDecision("ds-squad", [gate], reviewed).request?.[2]).toMatchObject({ approved: true });
+    expect(workboardDecision("ds-squad", [gate], { ...reviewed, reject: true }).request?.[2]).toMatchObject({ approved: false });
+    for (const change of [{ updatedAt: 43 }, { revision: "another" }, { run: 4 }, { cardId: "card-2" }]) {
+      expect(() => workboardDecision("ds-squad", [{ ...gate, ...change }], reviewed)).toThrow(/out of date/);
+    }
+    expect(() => workboardDecision("ds-squad", [gate], { ...selection, approve: true })).toThrow(/approval-id/);
+    const active = { ...gate, approvalId: "prompt" };
+    expect(() => workboardDecision("ds-squad", [active], reviewed)).toThrow(/active request/);
+  });
+
+  it("identifies missing review fields before sending a Workboard decision", async () => {
+    const { cli, out, dir } = setup(undefined, undefined, { workflows: [proposal] });
+    try {
+      await cli.run("clawsquads workflow resume", { squad: "ds-squad", engine: "workboard", workflow: proposal.id, json: true });
+      expect(out).toEqual([{ ok: false, errors: [expect.stringMatching(/--workflow.*--step/)] }]);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reuses the reviewed cancellation ID once the pending gate leaves squad status", () => {
+    const { review } = workboardDecision("ds-squad", [gate], selection);
+    const { request } = workboardDecision("ds-squad", [], { ...selection, approvalId: review!.approvalId, cancel: true });
+    expect(request?.[0]).toBe("clawsquads.workflow.approve");
+    expect(request?.[2]).toEqual({
+      squadId: "ds-squad", workflowId: gate.workflowId, stepId: gate.stepId,
+      engine: "workboard", approvalId: review!.approvalId, approved: false, cancel: true,
+    });
+  });
+
+  it("prints every LangGraph prompt with its thread, step and interrupt ID", () => {
+    const lines = langGraphApprovalLines({
+      ok: true, engine: "langgraph", status: "needs_approval", threadId: "thread-3",
+      approvals: [{ stepId: "draft", prompt: "Draft?", approvalId: "a" }, { stepId: "review", prompt: "Review?", approvalId: "b" }],
+    }, proposal.id);
+    expect(lines).toEqual([
+      "LangGraph paused for approval · --workflow weekly-report · --thread-id thread-3",
+      "Draft? · --step draft · --approval-id a",
+      "Review? · --step review · --approval-id b",
+    ]);
+  });
 });
 
 describe("Direct workflow CLI", () => {

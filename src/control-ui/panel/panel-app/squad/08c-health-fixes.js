@@ -101,6 +101,7 @@ export function buildHealthFixManifest(manifest, fixKind, targetId) {
   }
   if (fixKind === "fix-workflow-tmp") {
     var wfFix = planWorkflowPathRepair(manifest, targetId);
+    if (wfFix.error) return { error: wfFix.error };
     if (!wfFix.rewrites) return { error: "No temporary workflow paths were found." };
     var wfSummary = "Rewrote " + wfFix.rewrites + " temporary workflow " + (wfFix.rewrites === 1 ? "path" : "paths") + " into durable workflow folders.";
     return { manifest: wfFix.manifest, summary: wfSummary, changed: wfFix.changed };
@@ -383,7 +384,7 @@ export async function runHealthFix(spec, inDrawer) {
       render();
       return;
     }
-    applyProposedWorkflowDraft(repairBody.proposal, { sourceRevision: repairBody.sourceRevision });
+    applyProposedWorkflowDraft(repairBody.proposal, { sourceRevision: repairBody.sourceRevision, repairPaths: true });
     state.workflowSessionKey = repairBody.sessionKey || "";
     clearErrors();
     if (repairBody.remainingWorkflowIds && repairBody.remainingWorkflowIds.length) {

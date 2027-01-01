@@ -73,10 +73,26 @@ function rewriteWorkflowPathText(text: string, roots: readonly string[], replace
 
 function rewriteTemporaryStepPaths(
   manifest: SquadManifest, workflow: SquadWorkflow, staticFiles: Set<string>,
-): number {
+) {
   const roots = sharedWorkflowRoots(manifest);
   const producers = new Map<string, string>();
   const key = (value: string) => relativeArtifactPath(manifest, value).replace(/\/$/, "");
+  const sources = new Map<string, string>();
+  let error: string | undefined;
+  const reserve = (source: string, destination: string) => {
+    const name = key(destination);
+    const prior = sources.get(name);
+    if (prior !== undefined && prior !== source) {
+      error ??= 'Workflow "' + workflow.id + '" would merge "' + prior + '" and "' + source + '" at "' + name + '". Choose distinct paths.';
+    }
+    sources.set(name, source);
+    return destination;
+  };
+  for (const step of workflow.steps) {
+    for (const value of [...(step.inputs ?? []), ...(step.outputs ?? [])]) {
+      if (!isTemporaryPath(value, roots)) reserve(key(value.trim()), value.trim());
+    }
+  }
   let count = 0;
   for (const step of workflow.steps) {
     if (!step.outputs) continue;
@@ -87,7 +103,7 @@ function rewriteTemporaryStepPaths(
       const next = producers.get(name) ?? durableWorkflowPath(value.trim(), "output");
       producers.set(name, next);
       count += 1;
-      return next;
+      return reserve(name, next);
     });
     if (count !== start) step.outputs = [...new Set(outputs)];
   }
@@ -97,7 +113,7 @@ function rewriteTemporaryStepPaths(
     if (produced !== undefined) return produced;
     const next = durableWorkflowPath(value.trim(), "input");
     staticFiles.add(next);
-    return next;
+    return reserve(key(value.trim()), next);
   };
   for (const step of workflow.steps) {
     if (step.inputs) {
@@ -108,7 +124,7 @@ function rewriteTemporaryStepPaths(
     if (step.notes) step.notes = rewriteWorkflowPathText(step.notes, roots, replaceInput);
     if (step.check) step.check = rewriteWorkflowPathText(step.check, roots, replaceInput);
   }
-  return count;
+  return { count, error };
 }
 
 export function planWorkflowPathRepair(manifest: SquadManifest, targetId: string) {
@@ -124,7 +140,8 @@ export function planWorkflowPathRepair(manifest: SquadManifest, targetId: string
   for (const workflow of next.workflows ?? []) {
     if (targetId !== "*" && workflow.id !== targetId) continue;
     const files = new Set<string>();
-    let count = rewriteTemporaryStepPaths(next, workflow, files);
+    let { count, error } = rewriteTemporaryStepPaths(next, workflow, files);
+    if (error) return { manifest, changed: 0, rewrites: 0, staticFiles: new Map<string, Set<string>>(), error };
     if (workflow.dir && isTemporaryPath(workflow.dir)) {
       delete workflow.dir;
       count += 1;
@@ -133,7 +150,7 @@ export function planWorkflowPathRepair(manifest: SquadManifest, targetId: string
     if (count) changed += 1;
     rewrites += count;
   }
-  return { manifest: next, changed, rewrites, staticFiles };
+  return { manifest: next, changed, rewrites, staticFiles, error: undefined };
 }
 
 export const WORKFLOW_PATH_REPAIR_RULES = {

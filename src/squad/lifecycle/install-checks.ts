@@ -7,7 +7,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import type { HealthCheck, HealthCheckContext, HealthFinding, HealthRepairContext, HealthRepairResult } from "openclaw/plugin-sdk/health";
 
-import { formatBuildInfo, parseBuildInfo, type BuildInfo } from "../../build-info.js";
+import { formatBuildInfo, GATEWAY_BUILD_ARGS, parseGatewayBuildOutput, sameBuild, type BuildInfo, type GatewayBuild } from "../../build-info.js";
 import { parseJsonOutput } from "../../cli/cli-output.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { commandErrorMessage, type ClawCommandRunner } from "../../runners/claws-add-runner.js";
@@ -23,8 +23,6 @@ import { asRecord } from "../../values.js";
 export const INSTALL_TARGET = "install";
 
 export type HostPluginState = { id: string; enabled: boolean };
-
-export type GatewayBuild = { build: BuildInfo } | { unreachable: string };
 
 export type InstallHealthDeps = {
   /** Every squad whose manifest parsed. */
@@ -106,8 +104,6 @@ async function memoryProblem(dir: string): Promise<string | undefined> {
     return code === "EACCES" || code === "EPERM" ? "is not writable" : `cannot be read (${code ?? oneLine(error)})`;
   }
 }
-
-const sameBuild = (a: BuildInfo, b: BuildInfo): boolean => a.version === b.version && a.commit === b.commit && a.dirty === b.dirty && a.builtAt === b.builtAt;
 
 const describeBuild = (info: BuildInfo): string => `${formatBuildInfo(info)}${info.builtAt ? ` built ${info.builtAt}` : ""}`;
 
@@ -312,14 +308,7 @@ export async function listHostPlugins(run: ClawCommandRunner): Promise<HostPlugi
 
 /** The build the running gateway reports with the squad status. */
 export async function readGatewayBuild(run: ClawCommandRunner): Promise<GatewayBuild> {
-  const result = await run(["gateway", "call", "clawsquads.squad.status", "--params", "{}", "--json"]);
+  const result = await run([...GATEWAY_BUILD_ARGS]);
   if (result.code !== 0) return { unreachable: commandErrorMessage(result) };
-  for (const output of [result.stdout, result.stderr]) {
-    const payload = parseJsonOutput<{ build?: unknown; squads?: unknown }>(output);
-    if (payload && Array.isArray(payload.squads)) {
-      const build = parseBuildInfo(payload.build);
-      return build ? { build } : { unreachable: "the squad status omitted valid build information" };
-    }
-  }
-  return { unreachable: "its answer was not the squad status" };
+  return parseGatewayBuildOutput(result, parseJsonOutput);
 }

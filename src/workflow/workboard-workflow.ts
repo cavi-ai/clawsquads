@@ -1,6 +1,6 @@
 // Starts a workflow as linked Workboard cards and records the operator's approval of a gated step.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
-import { submitPendingDecision } from "./approval-prompt.js";
+import { submitPendingDecision, workboardApprovalId } from "./approval-prompt.js";
 import { createHash } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { str } from "../actions/helpers.js";
@@ -25,7 +25,7 @@ import { createSquadCard, startSquadCardViaGateway } from "../workboard/workboar
 import { directArtifactTransferIssue } from "./artifacts.js";
 import { readDirectRunCheckpointsForWorkflow } from "./direct/direct-state.js";
 import { loadWorkflowRun } from "./workflow-gates.js";
-import { workflowLinkOfCard } from "./workflow-card-link.js";
+import { isDirectWorkflowCard, workflowLinkOfCard } from "./workflow-card-link.js";
 import { workflowStartConflict } from "./workflow-revision.js";
 import {
   activeWorkflowRunConflict,
@@ -468,6 +468,31 @@ function discardConfirmationRequired() {
   return { ok: false as const, errors: ["Confirm cancellation to discard this workflow's worktrees and unmerged commits."], discardConfirmationRequired: true as const };
 }
 
+function cancellationPath(squadId: string, workflowId: string, cardId: string): string {
+  const cardHash = createHash("sha256").update(cardId).digest("hex");
+  return `${workflowRunPath(squadId, workflowId)}.cancel-${cardHash}`;
+}
+
+async function findCancellationBinding(
+  squadId: string, workflow: SquadWorkflow, stepId: string, cards: readonly WorkflowBoardCard[], approvalId: string,
+) {
+  const revision = workflowRevision(workflow);
+  for (const card of cards) {
+    if (typeof card.id !== "string" || (card.metadata as { archivedAt?: unknown } | undefined)?.archivedAt === undefined) continue;
+    const link = workflowLinkOfCard(card);
+    if (!link || link.squadId !== squadId || link.workflowId !== workflow.id || link.stepId !== stepId || isDirectWorkflowCard(card, link)) continue;
+    const stored = await readFile(cancellationPath(squadId, workflow.id, card.id), "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (!stored) continue;
+    const saved: unknown = JSON.parse(stored);
+    const updatedAt: unknown = Array.isArray(saved) ? saved[3] : undefined;
+    if (typeof updatedAt !== "number" || !Number.isSafeInteger(updatedAt)) continue;
+    const binding = { workflowId: workflow.id, stepId, run: link.run, revision, cardId: card.id, updatedAt };
+    if (stored === approvalKey(binding) && workboardApprovalId(squadId, binding) === approvalId) return binding;
+  }
+}
+
 async function decideWorkflowGate(
   deps: PanelActionDeps, manifest: SquadManifest, workflow: SquadWorkflow, step: SquadWorkflow["steps"][number], args: Record<string, unknown>, approve: boolean,
 ): Promise<PanelActionResult> {
@@ -492,13 +517,23 @@ async function decideWorkflowGate(
   if (!board.ok) {
     return { ok: false, errors: board.errors };
   }
+  const stale = () => fail("This approval is out of date. Refresh the workflow to see the current step.");
+  const retryId = str(args.approvalId);
+  if (!approve && retryId) {
+    try {
+      const original = await findCancellationBinding(manifest.id, workflow, step.id, board.cards, retryId);
+      if (!original) return stale();
+      args = { ...args, ...original };
+    } catch (error) {
+      return fail(formatErrorMessage(error));
+    }
+  }
   const { state, gates } = await loadWorkflowRun(manifest, workflow, board.cards);
   const requestedRun = !approve && args.run !== state.run && Number.isSafeInteger(args.run)
     ? latestWorkflowCards(manifest.id, board.cards.filter((card) => workflowLinkOfCard(card)?.run === args.run), "workboard").get(workflow.id)
     : undefined;
   const decisionState = requestedRun?.cards.get(step.id)?.archived ? requestedRun : state;
   const binding = approvalBinding(workflow, decisionState, step.id);
-  const stale = () => fail("This approval is out of date. Refresh the workflow to see the current step.");
   if ((typeof args.run === "number" && args.run !== binding.run) ||
       (typeof args.revision === "string" && args.revision !== binding.revision)) {
     return stale();
@@ -522,8 +557,7 @@ async function decideWorkflowGate(
     const updatedAt = args.updatedAt;
     if (!card) return fail("Workboard could not find the held card to cancel.");
     if (typeof updatedAt !== "number" || !Number.isSafeInteger(updatedAt)) return stale();
-    const cardHash = createHash("sha256").update(card.id).digest("hex");
-    const file = `${workflowRunPath(manifest.id, workflow.id)}.cancel-${cardHash}`;
+    const file = cancellationPath(manifest.id, workflow.id, card.id);
     const key = approvalKey({ ...binding, updatedAt });
     try {
       if (card.archived && card.awaitingApproval && !card.direct && recordedWorkflowRevision([card]) === binding.revision) {

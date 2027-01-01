@@ -7,13 +7,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { runWorkflowPropose, runWorkflowRefine } from "../../src/actions/workflow-actions.js";
 import {
   runWorkflowLobsterDiscardCheckpoint,
+  finishWorkflowPathRepair,
   runWorkflowRepairPaths,
 } from "../../src/actions/workflow-repair-actions.js";
 import type { PanelActionDeps } from "../../src/actions/types.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
+import { openclawCliRunner } from "../../src/runners/claws-add-runner.js";
 import { resumeSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
 import { activeLobsterMarkerPath, openLobsterRunConflict, squadLobsterStateDir, workflowRevision } from "../../src/workflow/workflow-run.js";
+import { repairHandoffError } from "../../src/workflow/verify-path-repair.js";
 
 const tempDirs: string[] = [];
 afterEach(async () => {
@@ -274,6 +277,49 @@ describe("runWorkflowRepairPaths", () => {
       steps: [{ ...workflow.steps[0], outputs: ["runs/release.md"] }],
     } });
     if (reply.ok) expect(reply.proposal).not.toHaveProperty("dir");
+  });
+
+  it("rejects a path repair that merges outputs or disconnects their consumer", () => {
+    const manifest = makeManifest();
+    const deps = { run: openclawCliRunner(), getManifest: () => manifest };
+    const paths = ["north/.tmp/draft.md", "south/.tmp/draft.md"];
+    const workflow = manifest.workflows![0]!;
+    workflow.steps[0]!.outputs = paths;
+    workflow.steps[1]!.inputs = paths;
+    const repair = (outputs: string[], inputs: string[]) => finishWorkflowPathRepair(deps, manifest, workflow, {
+      ...workflow, steps: [{ ...workflow.steps[0]!, outputs }, { ...workflow.steps[1]!, inputs }],
+    });
+    const distinct = ["runs/north.md", "runs/south.md"];
+    expect(repair(["runs/draft.md"], ["runs/draft.md"])).toMatchObject({ ok: false, errors: [expect.stringContaining("distinct")] });
+    expect(repair(distinct, ["runs/north.md"])).toMatchObject({ ok: false, errors: [expect.stringContaining("handoffs")] });
+    expect(repair(distinct, distinct)).toMatchObject({ ok: true });
+  });
+
+  it("requires a producer dependency even when the repaired paths match", () => {
+    const manifest = makeManifest({ sandbox: { enabled: true, backend: "docker" } });
+    const workflow = manifest.workflows![0]!;
+    const [producer, consumer] = workflow.steps;
+    producer!.outputs = consumer!.inputs = ["north/.tmp/report.md"];
+    const repaired = ["runs/report.md"];
+    const next = { ...workflow, steps: [
+      { ...producer!, outputs: repaired }, { ...consumer!, needs: [], inputs: repaired },
+    ] };
+    expect(repairHandoffError(manifest, workflow, next)).toContain("handoffs");
+  });
+
+  it("rejects a newly shared output even when another output keeps the count unchanged", () => {
+    const manifest = makeManifest();
+    const deps = { run: openclawCliRunner(), getManifest: () => manifest };
+    const workflow = manifest.workflows![0]!;
+    const [first, second] = workflow.steps;
+    first!.outputs = ["north/.tmp/report.md"];
+    second!.outputs = ["runs/report.md"];
+    const reply = { ...workflow, steps: [
+      { ...first!, outputs: ["runs/report.md", "runs/log.md"] }, second!,
+    ] };
+    expect(finishWorkflowPathRepair(deps, manifest, workflow, reply)).toMatchObject({
+      ok: false, errors: [expect.stringContaining("distinct")],
+    });
   });
 
   it("detects tmp findings, scans durable files on disk, validates repaired workflow, and tracks remainingWorkflowIds", async () => {

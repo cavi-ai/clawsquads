@@ -22,6 +22,7 @@ import { resolveMemberWorkspace } from "../../host/member/member-folder.js";
 import { resolveBundledPortrait } from "../../templates/bundled-portraits.js";
 import { exactLaneModel } from "../../squad/routing/lane-model-policy.js";
 import { expandHome, recordOrEmpty } from "../../values.js";
+import { hasProfileToolPolicy, requiresBackingIsolation } from "../../tab-rules/member-runtime.js";
 
 /** The host's agent id ceiling (`normalization-core/src/agent-id.ts`). */
 const HOST_AGENT_ID_MAX = 64;
@@ -54,19 +55,11 @@ export function backingAgentId(squadId: string, ephemeralId: string): string {
 }
 
 export function hasEphemeralBacking(profile: SquadManifest["ephemerals"][number]): boolean {
-  if (!profile.tools?.allow?.length) return false;
-  if (profile.isolation === "runtime") return false;
-  return (
-    profile.isolation === "backing" ||
-    profile.memory === "private" ||
-    profile.openshellPolicy !== undefined
-  );
+  return Boolean(profile.tools?.allow?.length) && requiresBackingIsolation(profile);
 }
 
 export function hasRuntimeToolPolicy(profile: SquadManifest["ephemerals"][number]): boolean {
-  return !hasEphemeralBacking(profile) && Boolean(
-    profile.tools?.allow?.length || profile.tools?.deny?.length || profile.tools?.rules?.length,
-  );
+  return !hasEphemeralBacking(profile) && hasProfileToolPolicy(profile);
 }
 
 export function collectorRunsAsCaller(profile: SquadManifest["ephemerals"][number]): boolean {

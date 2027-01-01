@@ -13,6 +13,7 @@ import { SQUAD_CARD_PRIORITIES } from "../workboard/card-spec.js";
 import { isTemporaryPath, workflowTemporaryNoteIssues } from "../workflow/durable-paths.js";
 import { parseLobsterCheckpoint } from "../workflow/lobster/lobster-checkpoint.js";
 import { resolveWorkflowDir } from "../workflow/workflow-dirs.js";
+import { repairHandoffError } from "../workflow/verify-path-repair.js";
 import { validateWorkflowProposal, workflowProposalSchema, type WorkflowProposalValidation } from "../workflow/workflow-proposals.js";
 import { readLobsterActiveMarker, readLobsterJson, squadLobsterStateDir, withLobsterCheckpointWrite, workflowRevision } from "../workflow/workflow-run.js";
 import { str } from "./helpers.js";
@@ -237,6 +238,8 @@ export function finishWorkflowPathRepair(
   };
   const checked = validateDesignReply(deps, manifest, draft);
   if (!checked.ok) return checked;
+  const handoffError = repairHandoffError(manifest, current, checked.workflow);
+  if (handoffError) return { ok: false, errors: [handoffError] };
   const remaining = workflowTemporaryNoteIssues(manifest, checked.workflow);
   return remaining.length ? { ok: false, errors: remaining.map(({ message }) => message) } : checked;
 }

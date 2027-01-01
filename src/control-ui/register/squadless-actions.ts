@@ -93,6 +93,8 @@ async function answerSquadProposal(ctx: PanelRouteContext, parsed: PanelActionBo
       {
         proposals: squadProposalStore,
         proposalOutcome: deps.proposalOutcome,
+        callGateway: ctx.directGateway,
+        openclawWorkboard: deps.host?.workboard,
         registry,
         run,
         squadUp,

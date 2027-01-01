@@ -1,4 +1,5 @@
 import { splitList } from "../../../../tab-rules/edit-model.js";
+import { hasProfileToolPolicy, requiresBackingIsolation } from "../../../../tab-rules/member-runtime.js";
 import { SNAPSHOT, esc, state, switchSquad } from "../core/01-squad-query.js";
 import { modelRoutingFields, newSandboxField } from "./04-create-draft.js";
 import { clearErrors, errorsMarkup } from "../forms/09-field-markup.js";
@@ -47,6 +48,15 @@ function proposalTileMarkup(m) {
 function proposalSandboxEnabled(sb) {
   return Boolean(sb && sb.enabled !== false && (sb.enabled === true || Boolean(sb.backend)));
 }
+function profileToolSummary(profile) {
+  if (!hasProfileToolPolicy(profile)) return "Uses the caller’s agent and permissions";
+  var tools = profile.tools;
+  var summary = [tools.allow?.length && requiresBackingIsolation(profile) ? "Dedicated agent" : "Runtime lane"];
+  if (tools.allow?.length) summary.push(tools.allow.join(", "));
+  if (tools.deny?.length) summary.push("Denied tools · " + tools.deny.join(", "));
+  if (tools.rules?.length) summary.push(tools.rules.length + (tools.rules.length === 1 ? " tool rule" : " tool rules"));
+  return summary.join(" · ");
+}
 export function proposalExtrasMarkup(squad, policyOnly) {
   var html = "";
   var ephs = squad.ephemerals || [];
@@ -72,14 +82,14 @@ export function proposalExtrasMarkup(squad, policyOnly) {
       return "<li><strong>" + esc(e.id) + "</strong> — " + esc(e.purpose) +
         (e.owner ? ' <span class="chip">' + esc(e.owner) + (e.memory ? " · Private memory" : "") + "</span>" : "") +
         (count ? ' <span class="chip lo">' + count + (count === 1 ? " tool" : " tools") + "</span>" : "") +
-        (count ? ' <span class="why-model">Dedicated agent · ' + esc(e.tools.allow.join(", ")) + "</span>" : ' <span class="why-model">Uses the caller’s agent and permissions</span>') +
+        ' <span class="why-model">' + esc(profileToolSummary(e)) + "</span>" +
         (e.model ? ' <span class="chip">' + esc(e.model) + "</span>" : "") +
         (e.backingWhy ? '<span class="why-model">Persistent backing: ' + esc(e.backingWhy) + "</span>" : "") +
         (e.modelWhy ? '<span class="why-model">Model: ' + esc(e.modelWhy) + "</span>" : "") +
         (e.skills && e.skills.length ? '<span class="why-model">Skills: ' + esc(e.skills.join(", ")) + "</span>" : "") +
         proposalProfileMarkup(e) + (e.why ? '<span class="dim"> ' + esc(e.why) + "</span>" : "") + "</li>";
     }).join("");
-    var allScoped = ephs.every(function (ep) { return ep.tools && ep.tools.allow && ep.tools.allow.length; });
+    var allScoped = ephs.every(hasProfileToolPolicy);
     html += '<div class="pextra"><h4>' + (allScoped ? "Tool-scoped profiles" : "On-call profiles") + " (" + ephs.length + ")</h4><ul>" + eRows + "</ul></div>";
   }
   var wfs = squad.workflows || [];
@@ -320,7 +330,7 @@ function proposalEditorEphemeralCard(p, ephemeral, idx, models, draft) {
   var statusChip = hasModelErr ? '<span class="chip err">Unavailable model</span>' : hasToolsIssue ? '<span class="chip">Tool overlap</span>' : "";
   var hasAllowed = Array.isArray(ephemeral.allowedModels) && ephemeral.allowedModels.length > 0;
   var currentModel = ephemeral.model || (hasAllowed && ephemeral.allowedModels.length === 1 ? ephemeral.allowedModels[0] : "");
-  var needsBacking = ephemeral.isolation === "backing" || (ephemeral.isolation !== "runtime" && (ephemeral.memory === "private" || Boolean(ephemeral.openshellPolicy)));
+  var needsBacking = requiresBackingIsolation(ephemeral);
   var allowList = (ephemeral.tools && ephemeral.tools.allow) || [];
   var denyList = (ephemeral.tools && ephemeral.tools.deny) || [];
   var toolsSummary = "Purpose &amp; tools · " + (allowList.length ? allowList.length + " allowed" : "open loadout") + " · " + denyList.length + " denied";

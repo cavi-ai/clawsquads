@@ -315,7 +315,7 @@ export function applyProposedWorkflowDraft(proposal, opts) {
   state.workflowProposal = proposal;
   state.workflowPendingId = null;
   state.workflowPendingRevision = null;
-  state.workflowPathRepairSource = null;
+  state.workflowPathRepairSource = opts?.repairPaths && existing ? existing : null;
 }
 /** "Ask <coordinator>": posts workflow-propose for the typed goal, busy-guarded, and lands the reply in state.workflowProposal for renderWorkflowProposalReview.
  * A failed or non-JSON reply leaves it null (post() sets state.errors), so the goal box stays up and shows the error. */

@@ -13,6 +13,9 @@ export type BuildInfo = {
   builtAt?: string;
 };
 
+export type GatewayBuild = { build: BuildInfo } | { unreachable: string };
+export const GATEWAY_BUILD_ARGS = ["gateway", "call", "clawsquads.squad.status", "--params", "{}", "--json"] as const;
+
 function readJson(file: string): Record<string, unknown> | undefined {
   try {
     const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
@@ -55,6 +58,22 @@ export function parseBuildInfo(value: unknown): BuildInfo | undefined {
 export function formatBuildInfo(info: BuildInfo): string {
   if (info.commit === "unknown") return info.version;
   return `${info.version} (${info.commit}${info.dirty ? ", dirty" : ""})`;
+}
+
+export const sameBuild = (a: BuildInfo, b: BuildInfo): boolean => a.version === b.version && a.commit === b.commit && a.dirty === b.dirty && a.builtAt === b.builtAt;
+
+/** Decode a successful squad status call from either CLI stream. */
+export function parseGatewayBuildOutput(
+  output: { stdout: string; stderr: string }, parseJson: <T>(text: string) => T | undefined,
+): GatewayBuild {
+  for (const stream of [output.stdout, output.stderr]) {
+    const payload = parseJson<{ build?: unknown; squads?: unknown }>(stream);
+    if (payload && Array.isArray(payload.squads)) {
+      const build = parseBuildInfo(payload.build);
+      return build ? { build } : { unreachable: "the squad status omitted valid build information" };
+    }
+  }
+  return { unreachable: "its answer was not the squad status" };
 }
 
 let cached: BuildInfo | undefined;
