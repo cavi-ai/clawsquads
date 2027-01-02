@@ -158,6 +158,126 @@ function bootConfiguredTab(snapshot: PanelSnapshot, proposals: unknown[], models
 }
 
 describe("proposal upgrades and UI polish", () => {
+  it("reviews and applies an upgrade on the selected card, with separate requests and visible progress", async () => {
+    const proposal = makeUpgradeProposal();
+    proposal.doctor.errors = [];
+    const snapshot = makeSnapshot("alpha-ops", "Alpha Ops");
+    const tab = bootConfiguredTab(snapshot, [proposal]);
+    tab.state.view = "#fight";
+    tab.render();
+    const view = tab.document.getElementById("view-fight");
+    const card = () => view.querySelector(".prop");
+    const review = card().querySelector("[data-prop-approve]");
+    expect(review.textContent).toBe("Review upgrade");
+    expect(review.disabled).toBe(false);
+    expect(card().querySelector("details.prop-warnings summary").textContent).toContain("2 warnings");
+    const requests: Array<{ args: Record<string, unknown> }> = [];
+    const preview = Promise.withResolvers<Response>();
+    const apply = Promise.withResolvers<Response>();
+    tab.fetch = (path: string, options?: RequestInit) => {
+      if (path.endsWith("/action")) {
+        requests.push(JSON.parse(String(options?.body)));
+        return requests.length === 1 ? preview.promise : apply.promise;
+      }
+      if (path.includes("?snapshot=")) return Response.json(snapshot);
+      return new Promise(() => {});
+    };
+    review.click();
+    expect(requests.map((r) => r.args)).toEqual([{ id: proposal.id, confirm: false }]);
+    expect(card().querySelector('[role="status"]').textContent).toContain("Checking upgrade");
+    expect(card().querySelector("[data-prop-edit-focus], [data-prop-dismiss], [data-prop-approve]")).toBeNull();
+    preview.resolve(Response.json({
+      ok: true, mode: "upgrade", proposalReview: "reviewed-plan", upgradeDiff: proposal.upgradeDiff,
+      plan: { members: [], pickerDelta: 0 },
+    }));
+    await vi.waitFor(() => expect(card().querySelector("[data-up-start]")?.textContent).toBe("Approve upgrade"));
+    expect(view.querySelectorAll(".start")).toHaveLength(1);
+    expect(card().textContent.match(/What changes/g)).toHaveLength(1);
+    expect(card().textContent).not.toContain("Each member is created");
+    expect(requests).toHaveLength(1);
+    card().querySelector("[data-up-start]").click();
+    expect(requests[1]?.args).toEqual({ id: proposal.id, confirm: true, proposalReview: "reviewed-plan" });
+    expect(card().querySelector('[role="status"]').textContent).toContain("Applying upgrade");
+    expect(card().querySelector("[data-up-close]")).toBeNull();
+    apply.resolve(Response.json({ ok: true, mode: "upgrade", squad: "alpha-ops" }));
+    await vi.waitFor(() => expect(view.querySelector(".prop")).toBeNull());
+    expect(tab.document.body.textContent).toContain("Alpha Ops upgraded");
+    expect(requests).toHaveLength(2);
+  });
+
+  it("keeps a refused preview and recovery on the card without confirming anything", async () => {
+    const proposal = makeUpgradeProposal();
+    proposal.doctor.errors = [];
+    const tab = bootConfiguredTab(makeSnapshot("alpha-ops", "Alpha Ops"), [proposal]);
+    tab.state.view = "#fight";
+    tab.fetch = () => Response.json({ ok: false, errors: ["Plan has changed"] }, { status: 409 });
+    await tab.openStartStep(proposal.id);
+    const view = tab.document.getElementById("view-fight");
+    expect(view.querySelector('.prop [role="alert"]')?.textContent).toContain("Plan has changed");
+    expect(view.querySelector("[data-up-start]")).toBeNull();
+    view.querySelector(".prop [data-up-close]").click();
+    expect(view.querySelector("[data-prop-approve]").disabled).toBe(false);
+    expect(tab.state.up).toBeNull();
+  });
+
+  it("requires fresh review after an asynchronous upgrade refusal and preserves both risk checks", async () => {
+    const proposal = makeUpgradeProposal();
+    proposal.doctor.errors = [];
+    const tab = bootConfiguredTab(makeSnapshot("alpha-ops", "Alpha Ops"), [proposal]);
+    tab.state.view = "#fight";
+    const view = tab.document.getElementById("view-fight");
+    const start = () => view.querySelector(".prop [data-up-start]");
+    const requests: Array<{ args: Record<string, unknown> }> = [];
+    tab.fetch = (path: string, options?: RequestInit) => {
+      if (path.includes("?job=")) return Response.json({
+        state: "failed", result: { reviewRequired: true, errors: ["The plan changed."] },
+      });
+      if (!path.endsWith("/action")) return new Promise(() => {});
+      const request = JSON.parse(String(options?.body));
+      if (request.action === "inference-status") return Response.json({ ok: true });
+      requests.push(request);
+      if (request.args.confirm) return Response.json({ ok: true, jobId: "upgrade-job" }, { status: 202 });
+      return Response.json({
+        ok: true, mode: "upgrade", proposalReview: "review-token", upgradeDiff: proposal.upgradeDiff,
+        plan: { members: [], newBackings: [{ id: "helper", workspace: "/work/helper" }], backingReview: "backing-token",
+          templateRisk: { warnings: ["Review this template."] } },
+      });
+    };
+    await tab.openStartStep(proposal.id);
+    expect(requests).toEqual([expect.objectContaining({ action: "squad-proposal-approve" })]);
+    expect(start().disabled).toBe(true);
+    for (const attr of ["data-up-backing-ack", "data-up-ack"]) {
+      expect(start().disabled).toBe(true);
+      const control = view.querySelector("[" + attr + "]");
+      control.checked = true;
+      control.dispatchEvent(new tab.Event("change", { bubbles: true }));
+    }
+    expect(start().disabled).toBe(false);
+    expect(requests.map((r) => r.args)).toEqual([{ id: proposal.id, confirm: false }]);
+    await tab.startUp();
+    expect(requests[1]?.args).toMatchObject({
+      confirm: true, approvedBackings: ["helper"], backingReview: "backing-token", acknowledgeTemplateRisk: true,
+    });
+    expect(view.querySelector('.prop [role="alert"]').textContent).toBe("The plan changed.");
+    expect(start().textContent).toBe("Review again");
+    await tab.startUp();
+    expect(requests[2]?.args).toEqual({ id: proposal.id, confirm: false });
+    expect(start().disabled).toBe(true);
+  });
+
+  it("keeps blocking errors visible outside the optional warning details", () => {
+    const proposal = makeUpgradeProposal();
+    const tab = bootConfiguredTab(makeSnapshot("alpha-ops", "Alpha Ops"), [proposal]);
+    tab.state.view = "#fight";
+    tab.render();
+    const card = tab.document.querySelector("#view-fight .prop");
+    expect(card.querySelector("[data-prop-approve]").disabled).toBe(true);
+    expect(card.querySelector(".prop-warnings .is-err")).toBeNull();
+    expect(card.querySelector(".prop-warnings .is-warn")).toBeTruthy();
+    expect(card.querySelector(".is-err").textContent).toContain("unavailable");
+    expect(card.querySelector(".prop-actions").textContent).toContain("Fix 1 error");
+  });
+
   it("scopes upgrade proposals strictly to their target squad on #view-fight and new proposals to #view-create", () => {
     const upgradeProp = makeUpgradeProposal();
     const newProp = makeNewProposal();

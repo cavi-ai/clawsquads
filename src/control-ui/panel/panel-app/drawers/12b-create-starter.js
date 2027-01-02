@@ -1,15 +1,15 @@
 import { ID_PATTERN, splitList } from "../../../../tab-rules/edit-model.js";
-import { SNAPSHOT, enterSquad, esc, replaceSnapshot, state, switchSquad } from "../core/01-squad-query.js";
+import { SNAPSHOT, enterSquad, esc, replaceSnapshot, squadTitle, state, switchSquad } from "../core/01-squad-query.js";
 import { announceSquadReady } from "../core/03-card-actions.js";
 import { createArgs, reopenOnSquad } from "./04-create-draft.js";
 import { findMember, isHostMember, readinessMarkup } from "../squad/04b-empty-catalog.js";
 import { upCommand } from "../squad/05b-away-recap-markup.js";
 import { clearErrors, setErrors } from "../forms/09-field-markup.js";
-import { copyText, post, toast, waitJob } from "../core/11-read-form.js";
+import { copyText, post, progressMarkup, toast, waitJob } from "../core/11-read-form.js";
 import { confirmDanger } from "../core/11c-danger-confirm.js";
 import { render } from "./12-first-drawer-control.js";
 import { DEFAULT_PRESET, catalogProposals, knownToolNames, stockForRole, toolsWord, welcomeDraft } from "./12a-welcome-view.js";
-import { proposalUpgradeDiffMarkup, renderProposalsMarkup, settlePlanReveal, syncProposalChip } from "./12c-squad-proposals.js";
+import { isUpgradeProposal, proposalUpgradeDiffMarkup, renderProposalsMarkup, settlePlanReveal, syncProposalChip } from "./12c-squad-proposals.js";
 import { go } from "../core/13b-on-browse-click.js";
 export async function createStarter() {
   var w = welcomeDraft();
@@ -65,7 +65,25 @@ function upRequest(up, confirm) {
   return { action: "squad-up", args: args };
 }
 function upErrorText(body, fallback) {
-  return (body && body.errors && body.errors[0]) || fallback;
+  return body?.errors?.[0] || state.errors?.[0] || fallback;
+}
+function revealStartStep() {
+  var step = /** @type {HTMLElement | null} */ (document.querySelector(".view:not([hidden]) .start"));
+  if (!step) return;
+  step.focus?.({ preventScroll: true });
+  step.scrollIntoView?.({ block: step.offsetHeight > window.innerHeight ? "start" : "nearest" });
+}
+export function closeStartStep() {
+  var up = state.up;
+  if (!up || up.phase === "running" || up.phase === "done") return;
+  progressMarkup("squad-review", "", false);
+  state.up = null;
+  render();
+  if (!up.proposalId) return;
+  var controls = document.querySelectorAll(".view:not([hidden]) [data-prop-approve]");
+  for (var control of controls) {
+    if (control.getAttribute("data-prop-approve") === up.proposalId) control.focus();
+  }
 }
 export async function openStartStep(proposalId) {
   var proposal = null;
@@ -73,11 +91,14 @@ export async function openStartStep(proposalId) {
   for (var i = 0; i < list.length; i++) if (list[i].id === proposalId) proposal = list[i];
   state.up = { proposalId: proposalId || "", squadId: proposal ? proposal.squad.id : "", phase: "loading", plan: null, ack: false, error: "", failedId: "", step: 0, of: 0 };
   var up = state.up;
+  up.upgrade = isUpgradeProposal(proposal);
+  up.squadName = proposal?.squad.name || up.squadId;
   render();
+  if (proposalId) revealStartStep();
   var req = upRequest(up, false);
-  var parsed = await post(location.pathname + "/action", { nonce: SNAPSHOT.nonce, action: req.action, args: req.args }, "welcome");
+  var parsed = await post(location.pathname + "/action", { nonce: SNAPSHOT.nonce, action: req.action, args: req.args }, "welcome", function () { return state.up !== up; });
   if (state.up !== up) return;
-  clearErrors();
+  progressMarkup("squad-review", "", false);
   if (!parsed || !parsed.ok || !parsed.plan) {
     up.phase = "planfail";
     up.error = upErrorText(parsed, "could not read the plan");
@@ -86,10 +107,11 @@ export async function openStartStep(proposalId) {
     up.plan = parsed.plan;
     up.proposalReview = parsed.proposalReview;
     up.upgradeDiff = parsed.upgradeDiff;
+    up.upgrade = parsed.mode === "upgrade";
   }
+  clearErrors();
   render();
-  var step = document.querySelector(".view:not([hidden]) .panel.start");
-  if (step && step.scrollIntoView) step.scrollIntoView({ block: "center" });
+  revealStartStep();
 }
 function upNeedsAck(up) {
   var risk = up && up.plan && up.plan.templateRisk;
@@ -115,10 +137,14 @@ function upMemberState(up, index, member) {
 /** The start step card. command is the terminal equivalent, shown as secondary text ("" hides it). */
 export function startStepMarkup(up, command) {
   if (!up) return "";
-  var html = '<section class="panel start" aria-labelledby="start-title"><h2 id="start-title">' + (up.upgradeDiff ? "Review squad upgrade" : "Start your squad") + '</h2>';
-  var close = '<button type="button" class="btn ghost" data-up-close="1">Not now</button>';
+  var title = up.upgrade ? "Confirm upgrade" : up.proposalId ? "Confirm squad setup" : "Start your squad";
+  if (up.upgrade && up.phase === "running") title = "Upgrade in progress";
+  if (up.upgrade && up.phase === "planfail") title = "Could not review upgrade";
+  if (up.squadName) title += " · " + esc(up.squadName);
+  var html = '<section class="' + (up.proposalId ? "prop-review" : "panel") + ' start" tabindex="-1" aria-labelledby="start-title"><h2 id="start-title">' + title + '</h2>';
+  var close = '<button type="button" class="btn ghost" data-up-close="1">' + (up.proposalId ? "Back to plan" : "Not now") + '</button>';
   if (up.phase === "loading") {
-    return html + '<p class="dim" role="status">Checking what each member needs…</p><div class="row">' + close + "</div></section>";
+    return html + '<div role="status">' + progressMarkup("squad-review", up.upgrade ? "Checking upgrade…" : "Checking what each member needs…", true) + '</div><div class="row">' + close + "</div></section>";
   }
   if (up.phase === "planfail") {
     return html + '<p class="err" role="alert">' + esc(up.error) + '</p><div class="row">' + close + "</div></section>";
@@ -137,9 +163,9 @@ export function startStepMarkup(up, command) {
       '<span class="show">' + esc(members[i].how || "") + "</span>" +
       '<span class="sstate ' + st.cls + '">' + esc(st.text) + "</span></li>";
   }
-  html += '<p class="dim">Each member is created on the gateway, one after another.</p><ol class="srows">' + rows + "</ol>";
+  if (rows) html += (up.upgrade ? "" : '<p class="dim">Each member is created on the gateway, one after another.</p>') + '<ol class="srows">' + rows + "</ol>";
   var busy = up.phase === "running" || up.phase === "done";
-  if (up.plan && typeof up.plan.pickerDelta === "number") {
+  if (up.plan && typeof up.plan.pickerDelta === "number" && (!up.upgrade || up.plan.pickerDelta > 0)) {
     html += '<p class="dim">Agent picker: +' + esc(String(up.plan.pickerDelta)) + ' persistent identities. Attachments and prompt-only lanes add none.</p>';
   }
   var backings = (up.plan && up.plan.newBackings) || [];
@@ -159,16 +185,19 @@ export function startStepMarkup(up, command) {
       '<div class="risk" role="group" aria-label="Template warnings"><p class="warn">These Templates need your review before they run.</p><ul>' + warns + "</ul>" +
       '<label class="chk"><input type="checkbox" data-up-ack="1"' + (up.ack ? " checked" : "") + (busy ? " disabled" : "") + "> I reviewed these Templates</label></div>";
   }
-  if (up.phase === "running" && up.of > 0) html += '<p class="dim" role="status">Step ' + Math.min(up.step + 1, up.of) + " of " + up.of + "</p>";
-  else if (up.phase === "running") html += '<p class="dim" role="status">Starting…</p>';
+  if (busy) {
+    var status = up.phase === "done" ? "Refreshing squad…" : up.upgrade ? "Applying upgrade…" : "Starting…";
+    if (up.phase === "running" && up.of > 0) status += " Step " + Math.min(up.step + 1, up.of) + " of " + up.of;
+    return html + '<div role="status">' + progressMarkup("squad-apply", status, true) + "</div></section>";
+  }
   if (up.phase === "failed") {
     html += '<p class="err" role="alert">' + (up.failedId ? "Could not start " + esc(up.failedId) + ": " : "") + esc(up.error) + "</p>";
   } else if (up.error) {
     html += '<p class="err" role="alert">' + esc(up.error) + "</p>";
   }
-  html +=
-    '<div class="row"><button type="button" class="btn w-big" data-up-start="1"' + (upCanStart(up) ? "" : " disabled") + ">" + (up.reviewRequired ? "Review again" : up.phase === "failed" ? "TRY AGAIN" : "START") + "</button>" +
-    (busy ? "" : close) + "</div>";
+  var label = up.upgrade ? "Approve upgrade" : "START";
+  html += '<div class="row"><button type="button" class="btn w-big" data-up-start="1"' + (upCanStart(up) ? "" : " disabled") + ">" +
+    (up.reviewRequired ? "Review again" : up.phase === "failed" ? (up.upgrade ? "Retry upgrade" : "TRY AGAIN") : label) + "</button>" + close + "</div>";
   if (command) {
     html += '<p class="dim">Prefer a terminal? <code>' + esc(command) + '</code><button type="button" class="btn ghost" data-copy="' + esc(command) + '">Copy</button></p>';
   }
@@ -195,33 +224,39 @@ export async function startUp() {
   var req = upRequest(up, true);
   var body = await post(location.pathname + "/action", { nonce: SNAPSHOT.nonce, action: req.action, args: req.args, async: true }, "welcome", stale);
   if (stale()) return;
-  clearErrors();
   if (!body || !body.ok) {
+    progressMarkup("squad-apply", "", false);
     up.reviewRequired = body?.reviewRequired === true;
     up.phase = up.reviewRequired ? "failed" : "plan";
-    up.error = upErrorText(body, "could not start the squad");
+    up.error = upErrorText(body, up.upgrade ? "Could not apply the upgrade" : "could not start the squad");
+    clearErrors();
     render();
     return;
   }
+  clearErrors();
   var job = body.jobId
     ? await waitJob(body.jobId, "", function (j) { up.step = j.step || 0; up.of = j.of || 0; render(); }, squadId, req.action, stale, resultSquadId)
     : { state: "done", result: body };
   if (!job || stale()) return;
+  progressMarkup("squad-apply", "", false);
   var result = job.result && typeof job.result === "object" ? job.result : {};
   if (result.nonce) SNAPSHOT.nonce = result.nonce;
   if (job.state !== "done") {
     up.phase = "failed";
     up.reviewRequired = result.reviewRequired === true;
-    up.error = (result.errors && result.errors[0]) || (job.errors && job.errors[0]) || "the squad did not start";
+    up.error = result.errors?.[0] || job.errors?.[0] || (up.upgrade ? "Could not apply the upgrade" : "the squad did not start");
     up.failedId = (result.failed && result.failed.id) || "";
     render();
     return;
   }
   up.phase = "done";
-  await landOnReady(upSquadId(up, result));
+  if (up.proposalId) {
+    state.proposals = catalogProposals().filter(function (p) { return p.id !== up.proposalId; });
+  }
+  await landOnReady(upSquadId(up, result), up.upgrade);
 }
 /** Loads the squad's fresh snapshot, shows SQUAD and announces the squad is ready. */
-async function landOnReady(squadId) {
+async function landOnReady(squadId, upgrade) {
   state.up = null;
   state.proposalOpen = false;
   if (SNAPSHOT.configured === false) {
@@ -230,9 +265,13 @@ async function landOnReady(squadId) {
     return;
   }
   await switchSquad(squadId);
-  if (state.errors && state.errors.length) { toast(state.errors.join("; "), "err"); return; }
+  if (state.errors && state.errors.length) {
+    toast((upgrade ? "Upgrade applied. Refresh failed. " : "") + state.errors.join(" "), "err");
+    return;
+  }
   go("#fight");
-  announceSquadReady();
+  if (upgrade) toast(squadTitle(SNAPSHOT) + " upgraded", "ok");
+  else announceSquadReady();
 }
 function unprovisionedCount() {
   var n = 0;
@@ -254,7 +293,7 @@ function startSquadBlock() {
   );
 }
 export function squadTopMarkup() {
-  return startStepMarkup(state.up, state.up && !state.up.proposalId ? upCommand() : "") + startSquadBlock() + proposalsMarkup("fight");
+  return (state.up && !state.up.proposalId ? startStepMarkup(state.up, upCommand()) : "") + startSquadBlock() + proposalsMarkup("fight");
 }
 
 // ---- Proposed squads (delegated to 12c-squad-proposals.js) ------------------------------------
@@ -262,7 +301,7 @@ export function planRevealSettle() {
   settlePlanReveal();
 }
 export function proposalsMarkup(surface) {
-  return renderProposalsMarkup(surface);
+  return renderProposalsMarkup(surface, state.up && state.up.proposalId ? startStepMarkup(state.up, "") : "");
 }
 export function renderProposalChip() {
   syncProposalChip();

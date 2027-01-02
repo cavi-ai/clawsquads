@@ -202,36 +202,44 @@ function parseIssueTarget(issue, squad, proposalId) {
   }
   return { cleanMsg: cleanMsg, kind: "", index: -1, label: "", focusBase: "" };
 }
-function proposalIssuesMarkup(p) {
+function proposalIssuesMarkup(p, busy) {
   var errs = (p.doctor && p.doctor.errors) || [];
   var warns = (p.doctor && p.doctor.warnings) || [];
-  if (!errs.length && !warns.length) return "";
-  var all = errs.map(function (item) { return { sev: "ko", issue: item }; }).concat(warns.map(function (item) { return { sev: "warn", issue: item }; }));
+  var html = proposalFindings(p, errs, true, busy);
+  if (warns.length) {
+    html += '<details class="prop-warnings" data-keep="warnings-' + esc(p.id) + '"><summary>' +
+      warns.length + (warns.length === 1 ? " warning" : " warnings") + ' · Non-blocking</summary>' +
+      proposalFindings(p, warns, false, busy) + "</details>";
+  }
+  return html;
+}
+function proposalFindings(p, issues, blocking, busy) {
+  if (!issues.length) return "";
   var overlapGroups = Object.create(null);
   var overlapOrder = [];
   var rows = [];
-  for (var i = 0; i < all.length; i++) {
-    var entry = all[i];
-    var info = parseIssueTarget(entry.issue, p.squad, p.id);
-    if (entry.issue && entry.issue.code === "tool-deny-overlaps-wildcard" && info.label) {
-      var gk = entry.sev + ":" + info.kind + ":" + info.index + ":" + info.label;
+  for (var i = 0; i < issues.length; i++) {
+    var entry = issues[i];
+    var info = parseIssueTarget(entry, p.squad, p.id);
+    if (!blocking && entry && entry.code === "tool-deny-overlaps-wildcard" && info.label) {
+      var gk = info.kind + ":" + info.index + ":" + info.label;
       if (!overlapGroups[gk]) { overlapGroups[gk] = { info: info, items: [], wildcards: [] }; overlapOrder.push(gk); }
       var match = /^"([^"]+)"\s+overlaps allow wildcard\s+"([^"]+)"/.exec(info.cleanMsg);
       overlapGroups[gk].items.push(match ? match[1] : info.cleanMsg);
       if (match && overlapGroups[gk].wildcards.indexOf(match[2]) === -1) overlapGroups[gk].wildcards.push(match[2]);
       continue;
     }
-    rows.push({ sev: entry.sev, issue: entry.issue, info: info });
+    rows.push({ issue: entry, info: info });
   }
   var html = rows.map(function (row) {
-    var sevCls = row.sev === "ko" ? "ko is-err" : "warn is-warn";
-    var sevBadge = row.sev === "ko" ? '<span class="chip err">Error</span>' : '<span class="chip">Warning</span>';
+    var sevCls = blocking ? "ko is-err" : "warn is-warn";
+    var sevBadge = blocking ? '<span class="chip err">Error</span>' : '<span class="chip">Warning</span>';
     var issue = row.issue;
     var parsed = row.info;
     if (issue && (issue.code === "model-unavailable" || issue.code === "model-unknown") && parsed.label) {
       var mm = /model\s+"([^"]+)"/.exec(parsed.cleanMsg);
       var mText = mm ? "model <code>" + esc(mm[1]) + "</code> is unavailable on this host" : esc(parsed.cleanMsg);
-      var fixBtn = parsed.focusBase ? '<button type="button" class="btn ghost sm" data-prop-edit-focus="' + esc(parsed.focusBase + ":model") + '">Choose available model</button>' : "";
+      var fixBtn = !busy && parsed.focusBase ? '<button type="button" class="btn ghost sm" data-prop-edit-focus="' + esc(parsed.focusBase + ":model") + '">Choose available model</button>' : "";
       return '<li class="prop-issue ' + sevCls + '"><div class="prop-issue-main"><div class="prop-issue-row">' + sevBadge + "<span><strong>" + esc(parsed.label) + "</strong> — " + mText + "</span></div></div>" + fixBtn + "</li>";
     }
     var msgHtml = parsed.label
@@ -243,7 +251,7 @@ function proposalIssuesMarkup(p) {
     var grp = overlapGroups[overlapOrder[g]];
     var n = grp.items.length;
     var wild = grp.wildcards.length ? grp.wildcards.map(function (w) { return "<code>" + esc(w) + "</code>"; }).join(", ") : "an allow wildcard";
-    var editBtn = grp.info.focusBase ? '<button type="button" class="btn ghost sm" data-prop-edit-focus="' + esc(grp.info.focusBase + ":tools") + '">Edit tools</button>' : "";
+    var editBtn = !busy && grp.info.focusBase ? '<button type="button" class="btn ghost sm" data-prop-edit-focus="' + esc(grp.info.focusBase + ":tools") + '">Edit tools</button>' : "";
     html += '<li class="prop-issue is-warn"><div class="prop-issue-main"><div class="prop-issue-row"><span class="chip">Warning</span><span><strong>' + esc(grp.info.label) + "</strong> — " + n +
       (n === 1 ? " deny rule overlaps" : " deny rules overlap") + " an allow wildcard (" + wild + ") and take precedence over it</span></div>" +
       '<details class="prop-issue-more"><summary>View rules (' + n + ")</summary><ul>" + grp.items.map(function (it) { return "<li><code>" + esc(it) + "</code></li>"; }).join("") + "</ul></details></div>" + editBtn + "</li>";
@@ -365,7 +373,7 @@ export function proposalEditorMarkup(p, draft, busy) {
     proposalErrorsMarkup(draft) + '<div class="pedit-actions"><button type="button" class="btn" data-prop-save="' + esc(p.id) + '"' + (busy ? " disabled" : "") + '>Save changes</button>' +
     '<button type="button" class="btn ghost" data-prop-cancel="1">Cancel</button></div></div>';
 }
-export function proposalCardMarkup(p, busy) {
+export function proposalCardMarkup(p, busy, reviewHtml) {
   var s = p.squad || {};
   var errs = (p.doctor && p.doctor.errors) || [];
   var members = (s.coordinator ? [s.coordinator] : []).concat(s.specialists || []);
@@ -381,18 +389,21 @@ export function proposalCardMarkup(p, busy) {
   if (s.modelRouting === "prefer-local") counts.push("Prefer local · cloud allowed");
   if ((s.ephemerals || []).length) counts.push(s.ephemerals.length + (s.ephemerals.length === 1 ? " on-call profile" : " on-call profiles"));
   if ((s.workflows || []).length) counts.push(s.workflows.length + (s.workflows.length === 1 ? " workflow" : " workflows"));
-  var dismissBtn = proposalTargetsCurrentSquad(p) ? '<button type="button" class="btn ghost sm prop-dismiss" data-prop-dismiss="' + esc(p.id) + '" aria-label="Hide proposal">Hide</button>' : "";
+  var dismissBtn = !reviewHtml && proposalTargetsCurrentSquad(p) ? '<button type="button" class="btn ghost sm prop-dismiss" data-prop-dismiss="' + esc(p.id) + '" aria-label="Hide proposal">Hide</button>' : "";
   var rosterHtml = '<ul class="ptiles' + (fresh ? ' reveal" data-plan="' + esc(p.id) : "") + '" role="list">' + tiles + "</ul>" + proposalExtrasMarkup({ ...s, sandbox: sb });
+  var diff = isUpgrade && !(reviewHtml && state.up.upgradeDiff) ? proposalUpgradeDiffMarkup(p.upgradeDiff) : "";
   var bodyHtml = editing ? proposalEditorMarkup(p, state.propEdit.squad, busy)
-    : (isUpgrade ? proposalUpgradeDiffMarkup(p.upgradeDiff) + '<details class="prop-full-roster"><summary>View full proposed roster &amp; profiles</summary>' + rosterHtml + "</details>" : rosterHtml);
-  var actionsHtml = editing ? "" : '<div class="row"><button type="button" class="btn w-big" data-prop-approve="' + esc(p.id) + '"' + (errs.length || busy ? " disabled" : "") + ">" +
-    (isUpgrade ? "Approve upgrade" : "Approve squad") + '</button><button type="button" class="btn ghost" data-prop-edit="' + esc(p.id) + '"' + (busy ? " disabled" : "") + '>Edit plan</button>' +
+    : (isUpgrade ? diff + '<details class="prop-full-roster"><summary>View full proposed roster &amp; profiles</summary>' + rosterHtml + "</details>" : rosterHtml);
+  var reason = errs.length ? '<span class="err">Fix ' + errs.length + (errs.length === 1 ? " error" : " errors") + " before review</span>" : "";
+  var actionsHtml = editing ? "" : reviewHtml || '<div class="row prop-actions">' + reason +
+    '<button type="button" class="btn w-big" aria-description="' + (isUpgrade ? "Approve upgrade" : "Start squad") + ' in the next step" data-prop-approve="' + esc(p.id) + '"' + (errs.length || busy ? " disabled" : "") + ">" +
+    (isUpgrade ? "Review upgrade" : "Review squad") + '</button><button type="button" class="btn ghost" data-prop-edit="' + esc(p.id) + '"' + (busy ? " disabled" : "") + '>Edit plan</button>' +
     '<button type="button" class="btn danger" data-prop-reject="' + esc(p.id) + '"' + (busy ? " disabled" : "") + ">Reject</button></div>";
   return '<section class="panel prop" aria-labelledby="prop-' + esc(p.id) + '"><div class="prop-head"><span class="chip prop-kind' + (isUpgrade ? " is-upgrade" : "") + '">' +
     (isUpgrade ? "Squad upgrade" : "Proposed squad") + '</span><span class="dim">' + esc(s.name || s.id) + (s.theme ? " · " + esc(s.theme) : "") + " · proposed by " + esc(p.proposedBy || "agent") + "</span>" +
     sandboxBadge + dismissBtn + '</div><h2 class="prop-title" id="prop-' + esc(p.id) + '">' + (isUpgrade ? "Upgrade " + esc(s.name || s.id) : esc(s.name || s.id)) + "</h2>" +
     proposalGoalMarkup(p.goal) + '<p class="plan-sum">' + counts.map(function (c) { return '<span class="chip">' + esc(c) + "</span>"; }).join("") + "</p>" +
-    bodyHtml + proposalIssuesMarkup(p) + actionsHtml + "</section>";
+    bodyHtml + proposalIssuesMarkup(p, busy) + actionsHtml + "</section>";
 }
 export function settlePlanReveal() {
   var lists = document.querySelectorAll(".ptiles.reveal[data-plan]");
@@ -413,15 +424,19 @@ export function settlePlanReveal() {
     state.propFocus = null;
   }
 }
-export function renderProposalsMarkup(surface) {
+export function renderProposalsMarkup(surface, reviewHtml) {
   var list = catalogProposals();
-  if (!list.length) return "";
   var isCreateSurface = surface === "create" || SNAPSHOT.configured === false || (surface !== "fight" && typeof state !== "undefined" && state && state.view === "#create");
   var dismissed = (typeof state !== "undefined" && state && state.proposalDismissed) || {};
   var filtered = SNAPSHOT.configured === false ? list : isCreateSurface ? list.filter(isNewSquadProposal) : list.filter(function (p) {
     return proposalTargetsCurrentSquad(p) && (!dismissed[p.id] || (state.propEdit && state.propEdit.id === p.id));
   });
-  return filtered.map(function (p) { return proposalCardMarkup(p, !!(typeof state !== "undefined" && state && state.up)); }).join("");
+  var up = typeof state !== "undefined" && state && state.up;
+  var selected = up && filtered.some(function (p) { return p.id === up.proposalId; });
+  var standalone = !selected && reviewHtml && (up.upgrade ? !isCreateSurface : isCreateSurface) ? reviewHtml : "";
+  return standalone + filtered.map(function (p) {
+    return proposalCardMarkup(p, !!up, up && up.proposalId === p.id ? reviewHtml : "");
+  }).join("");
 }
 export function syncProposalChip() {
   var chip = document.getElementById("proposal-chip");

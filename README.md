@@ -50,6 +50,9 @@ per-agent breakdowns: [docs/benchmarks.md](docs/benchmarks.md).
 
 - **The plan comes first.** Your agent proposes members, roles, tools and the reason
   for each model. You edit and approve it in the tab; nothing is provisioned before that.
+- **Review an upgrade.** Select **Review upgrade** to check the plan on the proposal card.
+  **Approve upgrade** applies it. **Back to plan** leaves it pending. Errors require
+  a fix before review. Expand the warnings to inspect individual rules.
 - **Choose isolation at setup.** Presets use the host runtime by default. Select Docker or OpenShell for managed agents. Attached agents keep their OpenClaw sandbox settings.
 - **Every chat already knows the team.** Each member's sessions start with the squad
   brief: teammates, workflows and who handles what.

@@ -275,7 +275,7 @@ export function createViewMarkup() {
     return '<div class="row"><button type="button" class="btn ghost" data-w-back="1">Back to the choices</button></div>' + renderCreate();
   }
   return welcomeMarkup(
-    catalogStock(), proposalsMarkup(), startStepMarkup(state.up, ""), welcomeDraft(), !!state.createBusy,
+    catalogStock(), proposalsMarkup(), state.up && !state.up.proposalId ? startStepMarkup(state.up, "") : "", welcomeDraft(), !!state.createBusy,
     errorsMarkup("welcome"), !!state.catalog,
   );
 }

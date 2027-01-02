@@ -6,7 +6,7 @@ import { errorsMarkup, setErrors } from "../forms/09-field-markup.js";
 import { post, progressMarkup } from "../core/11-read-form.js";
 import { render } from "./12-first-drawer-control.js";
 import { askAgentMarkup } from "./12a-welcome-view.js";
-import { openStartStep, proposalsMarkup, startStepMarkup } from "./12b-create-starter.js";
+import { openStartStep, proposalsMarkup } from "./12b-create-starter.js";
 import { DIR_HINTS, dirBarMarkup } from "../core/13-loadout-set.js";
 
 // CREATE view: the New squad form (preset, derived-or-typed id, advanced directories). Reuses post()/replaceSnapshot();
@@ -415,8 +415,7 @@ export function renderCreate() {
     '<li class="' + ((presetSelected || d.members.length) && id ? "is-active" : "") + '"><span>3</span> Routing &amp; launch</li>' +
     "</ol>";
   return (
-    (state.up && state.up.proposalId ? startStepMarkup(state.up, "") : "") +
-    (typeof proposalsMarkup === "function" ? proposalsMarkup() : "") +
+    (typeof proposalsMarkup === "function" ? proposalsMarkup("create") : "") +
     '<div class="create-options">' +
     (typeof askAgentMarkup === "function" ? '<section class="panel w-choice">' + askAgentMarkup() + "</section>" : "") +
     '<section class="panel create"><h2>New squad</h2>' + stepperHtml + '<div class="form">' +
