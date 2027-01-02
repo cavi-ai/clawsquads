@@ -207,7 +207,6 @@ async function executeSquadProposalAction(
       registry: deps.registry,
       run: deps.run,
       allowResume: true,
-      draft: true,
       ...(deps.hostConfig ? { hostConfig: deps.hostConfig() } : {}),
     });
     const conflict = evalUpdated.errors.find((issue) => issue.code === "squad-exists");

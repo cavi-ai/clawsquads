@@ -13,7 +13,7 @@ import { openCard } from "../drawers/10b-card-drawer.js";
 import { applySkin, resumeJob } from "./11b-resume-job.js";
 import { render } from "../drawers/12-first-drawer-control.js";
 import { catalogProposals, welcomeDraft } from "../drawers/12a-welcome-view.js";
-import { askDisband, createStarter, csvAdd, csvPop, csvRemove, loadoutHidden, openStartStep, startUp, upCanStart } from "../drawers/12b-create-starter.js";
+import { askDisband, closeStartStep, createStarter, csvAdd, csvPop, csvRemove, loadoutHidden, openStartStep, startUp, upCanStart } from "../drawers/12b-create-starter.js";
 import { askRejectProposal, dismissProposal, focusProposalEdit, onProposalChipClick, removeProposalEphemeral, saveProposalEdit, updateProposalDraftField } from "../drawers/12c-squad-proposals.js";
 import { loadoutFill, loadoutSet, pickStockTemplate } from "./13-loadout-set.js";
 import { go } from "./13b-on-browse-click.js";
@@ -27,7 +27,7 @@ document.addEventListener("click", function (ev) {
   if (t.closest("[data-w-back]")) { state.welcomeMode = ""; clearErrors(); render(); return; }
   if (t.closest("[data-up-open]")) { go("#fight"); void openStartStep(""); return; }
   if (t.closest("[data-up-start]")) { void startUp(); return; }
-  if (t.closest("[data-up-close]")) { state.up = null; render(); return; }
+  if (t.closest("[data-up-close]")) { closeStartStep(); return; }
   if ((hit = t.closest("[data-prop-approve]"))) { void openStartStep(hit.getAttribute("data-prop-approve")); return; }
   if ((hit = t.closest("[data-prop-edit]"))) {
     var editId = hit.getAttribute("data-prop-edit");
@@ -83,7 +83,7 @@ document.addEventListener("change", function (ev) {
   }
   if (ev.target && ev.target.matches && ev.target.matches("[data-up-ack]") && state.up) {
     state.up.ack = !!ev.target.checked;
-    var startBtn = document.querySelector("[data-up-start]");
+    var startBtn = ev.target.closest(".start")?.querySelector("[data-up-start]");
     if (startBtn) startBtn.disabled = !upCanStart(state.up);
   }
   if (ev.target && ev.target.matches && ev.target.matches("[data-openshell-preset]")) {

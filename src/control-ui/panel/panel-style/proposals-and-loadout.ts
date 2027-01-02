@@ -11,6 +11,13 @@ export const STYLE_PROPOSALS_AND_LOADOUT = `/* welcome, start step, proposed squ
 .prop-goal-more > summary, .prop-full-roster > summary { cursor: pointer; padding: 8px 0; font-size: 13px; font-weight: 600; color: var(--link); }
 .prop-goal-more > p { margin: 0 0 10px; font-size: 13px; line-height: 1.55; color: var(--ink-body); }
 .prop-full-roster[open] > summary { border-bottom: 1px solid var(--border-subtle); margin-bottom: 8px; }
+.prop-warnings { margin: 10px 0; }
+.prop-warnings > summary { padding: 8px 0; color: var(--orange); font-size: 13px; font-weight: 600; cursor: pointer; }
+.prop-actions .err { flex-basis: 100%; font-weight: 600; }
+.prop-review { margin: 14px 0 0; border-top: 1px solid var(--border-subtle); padding-top: 12px; scroll-margin-block: 16px; }
+.prop-review:focus-visible { outline: 2px solid var(--cyan); outline-offset: 4px; }
+.prop-review h2 { font: 700 16px/1.4 var(--font-content); color: var(--ink); overflow-wrap: anywhere; text-transform: none; }
+.prop-review .prog-label { color: var(--ink); font-size: 14px; }
 .prop-diff { margin: 12px 0; padding: 12px 14px; background: color-mix(in srgb, var(--bg2) 70%, var(--tile2)); border: 1px solid var(--border-subtle); border-radius: var(--radius); display: flex; flex-direction: column; gap: 10px; }
 .prop-diff-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .prop-diff-head h3 { margin: 0; font-size: 13px; font-weight: 700; color: var(--ink); text-transform: none; }
