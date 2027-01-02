@@ -393,6 +393,20 @@ describe("evaluateProposal upgrade vs collision invariant", () => {
 });
 
 describe("squad-proposal-update & squad-proposal-approve in upgrade mode", () => {
+  it("saves edits with approval blockers and returns them as errors", async () => {
+    const w = await upgradeWorld();
+    const profile = { id: "scout", purpose: "Inspect files", isolation: "backing", tools: { allow: ["read"] } };
+    const stored = await w.store.put(upgradeProposal({ ephemerals: [{ ...profile, backingWhy: "Keeps project notes" }] }) as never, "main");
+    const squad = { ...stored.squad, ephemerals: [profile] };
+    const updated = await runSquadProposalAction(w.deps, "squad-proposal-update", { id: stored.id, squad });
+    const blocker = expect.objectContaining({ code: "proposal-policy", message: expect.stringContaining("backingWhy") });
+    expect(updated).toMatchObject({ ok: true, proposal: { doctor: { errors: expect.arrayContaining([blocker]) } } });
+    expect((await w.store.get(stored.id))?.squad.ephemerals).toEqual([profile]);
+    expect(await runSquadProposalAction(w.deps, "squad-proposal-approve", { id: stored.id })).toMatchObject({
+      ok: false, errors: expect.arrayContaining([expect.stringContaining("backingWhy")]),
+    });
+  });
+
   it("squad-proposal-update clears bad model and overlapping deny entries, returning mode and upgradeDiff", async () => {
     const w = await upgradeWorld();
     const stored = await w.store.put(

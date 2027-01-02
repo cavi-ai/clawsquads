@@ -174,12 +174,13 @@ describe("proposal upgrades and UI polish", () => {
     const requests: Array<{ args: Record<string, unknown> }> = [];
     const preview = Promise.withResolvers<Response>();
     const apply = Promise.withResolvers<Response>();
+    const refresh = Promise.withResolvers<Response>();
     tab.fetch = (path: string, options?: RequestInit) => {
       if (path.endsWith("/action")) {
         requests.push(JSON.parse(String(options?.body)));
         return requests.length === 1 ? preview.promise : apply.promise;
       }
-      if (path.includes("?snapshot=")) return Response.json(snapshot);
+      if (path.includes("?snapshot=")) return refresh.promise;
       return new Promise(() => {});
     };
     review.click();
@@ -200,9 +201,38 @@ describe("proposal upgrades and UI polish", () => {
     expect(card().querySelector('[role="status"]').textContent).toContain("Applying upgrade");
     expect(card().querySelector("[data-up-close]")).toBeNull();
     apply.resolve(Response.json({ ok: true, mode: "upgrade", squad: "alpha-ops" }));
+    await vi.waitFor(() => expect(card()?.querySelector('[role="status"]')?.textContent).toContain("Refreshing squad"));
+    tab.state.proposals = [];
+    tab.render();
+    expect(card()?.querySelector('[role="status"]')?.textContent).toContain("Refreshing squad");
+    refresh.resolve(Response.json(snapshot));
     await vi.waitFor(() => expect(view.querySelector(".prop")).toBeNull());
     expect(tab.document.body.textContent).toContain("Alpha Ops upgraded");
     expect(requests).toHaveLength(2);
+  });
+
+  it.each([
+    ["fight", "create", "prop-alpha-1"],
+    ["create", "fight", "prop-docs-1"],
+  ])("provides a return to the active %s review from %s", async (reviewView, otherView, id) => {
+    const upgrade = makeUpgradeProposal();
+    upgrade.doctor.errors = [];
+    const tab = bootConfiguredTab(makeSnapshot("alpha-ops", "Alpha Ops"), [upgrade, makeNewProposal()]);
+    tab.history.replaceState = (_state: unknown, _title: string, url: string) => { tab.location.hash = url; };
+    tab.fetch = (path: string) => path.endsWith("/action")
+      ? Promise.resolve(Response.json({ ok: true, mode: reviewView === "fight" ? "upgrade" : "create", plan: { members: [] } }))
+      : new Promise(() => {});
+    tab.go(`#${reviewView}`);
+    await tab.openStartStep(id);
+    tab.go(`#${otherView}`);
+    const other = tab.document.getElementById(`view-${otherView}`);
+    expect(other.querySelector(".start")).toBeNull();
+    expect(other.querySelector("[data-prop-approve]").disabled).toBe(true);
+    other.querySelector(`[data-view="${reviewView}"]`).click();
+    expect(tab.state.view).toBe(`#${reviewView}`);
+    tab.document.getElementById(`view-${reviewView}`).querySelector(".prop [data-up-close]").click();
+    tab.go(`#${otherView}`);
+    expect(other.querySelector("[data-prop-approve]").disabled).toBe(false);
   });
 
   it("keeps a refused preview and recovery on the card without confirming anything", async () => {

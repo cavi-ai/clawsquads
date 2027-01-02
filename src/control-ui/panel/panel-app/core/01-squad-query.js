@@ -117,17 +117,18 @@ if (typeof window !== "undefined" && typeof window.fetch === "function") {
 }
 // END STALE SESSION
 export async function switchSquad(id) {
-  var r;
+  var snapshot;
   try {
-    r = await fetch(location.pathname + "?snapshot=1&squad=" + encodeURIComponent(id) + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" });
+    var r = await fetch(location.pathname + "?snapshot=1&squad=" + encodeURIComponent(id) + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" });
     if (r.status === 401) throw new Error(SESSION_EXPIRED);
     if (!r.ok) throw new Error("HTTP " + r.status);
+    snapshot = await r.json();
   } catch (e) {
     setErrors(["could not load squad " + id + ": " + String((e && e.message) || e)], "work");
     render();
     return;
   }
-  replaceSnapshot(await r.json());
+  replaceSnapshot(snapshot);
   enterSquad();
 }
 /** The squad's display title: the team name the server rendered into the marquee (snapshot.team.name),

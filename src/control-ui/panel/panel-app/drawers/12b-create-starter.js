@@ -91,6 +91,7 @@ export async function openStartStep(proposalId) {
   for (var i = 0; i < list.length; i++) if (list[i].id === proposalId) proposal = list[i];
   state.up = { proposalId: proposalId || "", squadId: proposal ? proposal.squad.id : "", phase: "loading", plan: null, ack: false, error: "", failedId: "", step: 0, of: 0 };
   var up = state.up;
+  up.proposal = proposal;
   up.upgrade = isUpgradeProposal(proposal);
   up.squadName = proposal?.squad.name || up.squadId;
   render();
@@ -253,18 +254,25 @@ export async function startUp() {
   if (up.proposalId) {
     state.proposals = catalogProposals().filter(function (p) { return p.id !== up.proposalId; });
   }
+  render();
   await landOnReady(upSquadId(up, result), up.upgrade);
 }
 /** Loads the squad's fresh snapshot, shows SQUAD and announces the squad is ready. */
 async function landOnReady(squadId, upgrade) {
-  state.up = null;
+  var up = state.up;
   state.proposalOpen = false;
   if (SNAPSHOT.configured === false) {
+    state.up = null;
     try { window.name = "clawsquads-ready:" + squadId; } catch (e) { /* frame forbids window.name */ }
     reopenOnSquad(squadId, "#fight");
     return;
   }
   await switchSquad(squadId);
+  progressMarkup("squad-apply", "", false);
+  if (up && state.up === up) {
+    state.up = null;
+    render();
+  }
   if (state.errors && state.errors.length) {
     toast((upgrade ? "Upgrade applied. Refresh failed. " : "") + state.errors.join(" "), "err");
     return;

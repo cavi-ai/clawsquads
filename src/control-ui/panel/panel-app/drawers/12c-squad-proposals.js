@@ -426,15 +426,22 @@ export function settlePlanReveal() {
 }
 export function renderProposalsMarkup(surface, reviewHtml) {
   var list = catalogProposals();
+  var up = typeof state !== "undefined" && state && state.up;
+  if (up?.phase === "done" && up.proposal && !list.some(function (p) { return p.id === up.proposalId; })) {
+    list = list.concat(up.proposal);
+  }
   var isCreateSurface = surface === "create" || SNAPSHOT.configured === false || (surface !== "fight" && typeof state !== "undefined" && state && state.view === "#create");
   var dismissed = (typeof state !== "undefined" && state && state.proposalDismissed) || {};
   var filtered = SNAPSHOT.configured === false ? list : isCreateSurface ? list.filter(isNewSquadProposal) : list.filter(function (p) {
     return proposalTargetsCurrentSquad(p) && (!dismissed[p.id] || (state.propEdit && state.propEdit.id === p.id));
   });
-  var up = typeof state !== "undefined" && state && state.up;
   var selected = up && filtered.some(function (p) { return p.id === up.proposalId; });
-  var standalone = !selected && reviewHtml && (up.upgrade ? !isCreateSurface : isCreateSurface) ? reviewHtml : "";
-  return standalone + filtered.map(function (p) {
+  var reviewSurface = up && (up.proposalId && !up.upgrade ? "create" : "fight");
+  var offscreen = reviewSurface && SNAPSHOT.configured !== false && reviewSurface !== (isCreateSurface ? "create" : "fight");
+  var returnToReview = offscreen ? '<div class="row"><button type="button" class="btn ghost" data-view="' + reviewSurface + '">' +
+    (up.upgrade ? "Return to upgrade review" : up.proposalId ? "Return to squad review" : "Return to squad setup") + "</button></div>" : "";
+  var standalone = !selected && !offscreen && reviewHtml ? reviewHtml : "";
+  return returnToReview + standalone + filtered.map(function (p) {
     return proposalCardMarkup(p, !!up, up && up.proposalId === p.id ? reviewHtml : "");
   }).join("");
 }
